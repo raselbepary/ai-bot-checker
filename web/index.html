@@ -75,6 +75,68 @@
         <button id="projNew">New project</button>
         <span class="status" id="projStatus" style="margin:0"></span>
       </div>
+      <section class="panel hidden" id="wiz">
+        <div class="wizdots" id="wizDots" aria-hidden="true"></div>
+        <div class="wizstep" data-step="1">
+          <h2 class="wizh">Add a client website</h2>
+          <p class="hint">We read the site and draft a brand profile, the questions to track and likely competitors. You review and change everything before it's saved.</p>
+          <div class="row url-row"><input id="wUrl" type="text" placeholder="https://www.example.com/" aria-label="Website"><button id="wAnalyze">Analyze site</button></div>
+          <div class="status" id="wStatus1"></div>
+          <div class="note">Prefer to fill everything in yourself? <a class="links" style="margin:0" id="wManual">Add the project manually</a></div>
+        </div>
+        <div class="wizstep hidden" data-step="2">
+          <h2 class="wizh">Review the brand profile</h2>
+          <p class="hint">Everything after this step is built from it, so correct anything that's wrong or missing.</p>
+          <div class="wiznote" id="wReadNote"></div>
+          <div class="grid2">
+            <div><label class="fld" for="wName">Brand name</label><input id="wName" type="text"></div>
+            <div><label class="fld" for="wIndustry">Industry</label><input id="wIndustry" type="text"></div>
+            <div><label class="fld" for="wOther">Other names <span class="note" style="margin:0;font-weight:400">short or legal names, ticker; comma-separated</span></label><input id="wOther" type="text"></div>
+            <div><label class="fld" for="wLang">Primary language</label><select id="wLang"></select></div>
+            <div><label class="fld" for="wCountry">Main country</label><select id="wCountry"></select></div>
+            <div><label class="fld" for="wCity">City and region <span class="note" style="margin:0;font-weight:400">only if it serves a local area</span></label><input id="wCity" type="text" placeholder="Dallas, Texas"></div>
+          </div>
+          <label class="fld" for="wShort" style="margin-top:14px">Short description</label><input id="wShort" type="text">
+          <label class="fld" for="wFeatures" style="margin-top:14px">Key features</label><textarea id="wFeatures" rows="3"></textarea>
+          <label class="fld" for="wDetail" style="margin-top:14px">Detailed description</label><textarea id="wDetail" rows="5"></textarea>
+          <div class="status" id="wStatus2"></div>
+        </div>
+        <div class="wizstep hidden" data-step="3">
+          <h2 class="wizh">Review suggested prompts</h2>
+          <p class="hint">The questions AI engines will be asked to measure visibility. They never mention the brand, so they show whether AI recommends it on its own.</p>
+          <details class="once"><summary>What are the funnel stages?</summary>
+            <div class="note" style="margin-top:4px"><strong>Top of funnel:</strong> discovering options or learning about the category. <strong>Middle of funnel:</strong> comparing providers, costs and trade-offs. <strong>Bottom of funnel:</strong> ready to choose, such as the best provider for a specific need.</div></details>
+          <div class="row" style="margin:12px 0 10px"><span class="note" style="margin:0" id="wPromptCount"></span><span style="flex:1"></span>
+            <label class="note" for="wGenCount" style="margin:0">Suggest</label>
+            <select id="wGenCount" style="width:auto"><option>9</option><option selected>12</option><option>20</option><option>30</option><option>50</option><option>100</option></select>
+            <button class="ghost" id="wRegen">Suggest again</button></div>
+          <div class="wizrows" id="wPrompts"></div>
+          <div class="wizadd">
+            <div class="subhead" style="margin-top:0">Add a prompt</div>
+            <div class="row"><input id="wNewPrompt" type="text" placeholder="Enter a prompt" style="flex:3 1 240px"><select id="wNewStage" style="width:auto"></select><button class="ghost" id="wAddPrompt">Add</button></div>
+          </div>
+          <div class="status" id="wStatus3"></div>
+        </div>
+        <div class="wizstep hidden" data-step="4">
+          <h2 class="wizh">Review competitors</h2>
+          <p class="hint">Used to compare visibility and find the questions competitors win. Direct competitors offer the same thing to the same customers; indirect ones are other kinds of firms customers also consider.</p>
+          <div class="wizrows" id="wComps"></div>
+          <div class="wizadd">
+            <div class="subhead" style="margin-top:0">Add a competitor</div>
+            <div class="row"><input id="wNewCompName" type="text" placeholder="Name" style="flex:2 1 160px"><input id="wNewCompDomain" type="text" placeholder="domain.com" style="flex:2 1 160px">
+              <select id="wNewCompType" style="width:auto"><option value="direct">Direct competitor</option><option value="indirect">Indirect competitor</option></select><button class="ghost" id="wAddComp">Add</button></div>
+          </div>
+          <div class="status" id="wStatus4"></div>
+        </div>
+        <div class="wizstep hidden" data-step="5">
+          <h2 class="wizh">Select AI engines</h2>
+          <p class="hint">Choose where to track visibility. <span id="wEngCount"></span></p>
+          <div class="engcards" id="wEngines"></div>
+          <label class="inline-check"><input type="checkbox" id="wRunNow" checked> <span>Run the first visibility test right away <span id="wRunEst"></span></span></label>
+          <div class="status" id="wStatus5"></div>
+        </div>
+        <div class="row wiznav"><button class="ghost" id="wBack">Back</button><button id="wNext">Continue</button><button class="ghost" id="wCancel">Cancel</button></div>
+      </section>
       <section class="panel hidden" id="projForm">
         <h2 id="projFormTitle">New project</h2>
         <div class="grid2" style="margin-top:10px">
@@ -660,6 +722,9 @@
               <div class="subhead">Your competitors</div>
               <div class="note" style="margin:0 0 10px">Answers that name each firm.</div>
               <div class="barlist" id="citePeers"></div>
+              <div class="subhead hidden" id="citeStageHead">By funnel stage</div>
+              <div class="note hidden" id="citeStageNote" style="margin:0 0 10px">Questions at each stage where at least one engine names you.</div>
+              <div class="barlist" id="citeStages"></div>
             </div>
           </div>
         </section>
