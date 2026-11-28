@@ -1400,11 +1400,52 @@ def save_project(p):
             "location": str(p.get("location", "")).strip()[:120],
             "questions": [x for x in (str(s).strip()[:300] for s in (p.get("questions") or []) if isinstance(s, str)) if x][:CITE_MAX_QUESTIONS],
             "updated_at": now}
+    if isinstance(p.get("prompts"), list):
+        pr, seen = [], set()
+        for it in p["prompts"]:
+            if isinstance(it, dict):
+                t, st = _clean_str(it.get("text"), 300), str(it.get("stage") or "")
+                if t and t.lower() not in seen:
+                    seen.add(t.lower())
+                    pr.append({"text": t, "stage": st if st in STAGES else ""})
+        data["prompts"] = pr[:CITE_MAX_QUESTIONS]
+        data["questions"] = [x["text"] for x in data["prompts"]]
+    if isinstance(p.get("competitor_meta"), list):
+        cm = []
+        for it in p["competitor_meta"][:10]:
+            if isinstance(it, dict):
+                n, d = _clean_str(it.get("name"), 80), _clean_domain(str(it.get("domain") or ""))
+                if n or d:
+                    cm.append({"name": n or d, "domain": d, "type": "indirect" if it.get("type") == "indirect" else "direct"})
+        data["competitor_meta"] = cm
+        data["competitors"] = [f"{x['name']} ({x['domain']})" if x["domain"] and x["name"] != x["domain"] else x["name"] for x in cm]
+    if isinstance(p.get("brand_book"), dict):
+        bb = p["brand_book"]
+        data["brand_book"] = dict({k: _clean_str(bb.get(k), 2000) for k in BRAND_KEYS},
+                                  other_names=[_clean_str(x, 80) for x in (bb.get("other_names") or []) if isinstance(x, str)][:5])
+    if "engines" in p:
+        data["engines"] = _str_list(p.get("engines"), 10, 200)
+    if "language" in p:
+        lang = str(p.get("language") or "")[:2].lower()
+        data["language"] = lang if lang in WIZ_LANGS else "en"
+    if "country" in p:
+        data["country"] = _clean_str(p.get("country"), 60)
     with _PROJ_LOCK:
         items = load_projects()
         pid = str(p.get("id") or "")
         existing = next((x for x in items if x.get("id") == pid), None) if pid else None
         if existing:
+            if "prompts" not in data:
+                stages = {x.get("text"): x.get("stage", "") for x in existing.get("prompts") or []}
+                data["prompts"] = [{"text": q, "stage": stages.get(q, "")} for q in data["questions"]]
+            if "competitor_meta" not in data:
+                types = {_ent_key(x.get("name")): x.get("type", "direct") for x in existing.get("competitor_meta") or []}
+                cm = []
+                for c in data["competitors"]:
+                    e = _parse_entity(c)
+                    n = e["label"].split(" (")[0]
+                    cm.append({"name": n, "domain": e["domain"], "type": types.get(_ent_key(n), "direct")})
+                data["competitor_meta"] = cm
             existing.update(data)
             out = existing
         else:
@@ -3575,17 +3616,17 @@ def _from_ai_overview(res, ms):
     return {"answer": text[:8000], "citations": _cites_from(aio), "text_links": [], "searches": 1, "tokens": None, "ms": ms}
 
 
-def ask_aio(prompt, location=None):
+def ask_aio(prompt, location=None, lang=None):
     c = dfs_config()
-    task = {"keyword": prompt[:700], "language_code": c["language"], "device": "desktop", "load_async_ai_overview": True,
+    task = {"keyword": prompt[:700], "language_code": lang or c["language"], "device": "desktop", "load_async_ai_overview": True,
             "location_name": (location or c["location"] or "United States").strip()}
     res, err, ms = _dfs_task("/v3/serp/google/organic/live/advanced", task)
     return err if err else _from_ai_overview(res, ms)
 
 
-def ask_ai_mode(prompt, location=None):
+def ask_ai_mode(prompt, location=None, lang=None):
     c = dfs_config()
-    task = {"keyword": prompt[:700], "language_code": c["language"], "device": "desktop",
+    task = {"keyword": prompt[:700], "language_code": lang or c["language"], "device": "desktop",
             "location_name": (location or c["location"] or "United States").strip()}
     res, err, ms = _dfs_task("/v3/serp/google/ai_mode/live/advanced", task)
     return err if err else _from_ai_overview(res, ms)
@@ -3595,11 +3636,11 @@ LLM_APP_PATHS = {"chatgpt/app": "/v3/ai_optimization/chat_gpt/llm_scraper/live/a
                  "gemini/app": "/v3/ai_optimization/gemini/llm_scraper/live/advanced"}
 
 
-def ask_llm_app(engine, prompt, location=None):
+def ask_llm_app(engine, prompt, location=None, lang=None):
     c = dfs_config()
     # the app scrapers take a country, so a city location falls back to its country
     country = (location or c["location"] or "United States").split(",")[-1].strip() or "United States"
-    task = {"keyword": prompt[:2000], "language_code": c["language"], "location_name": country}
+    task = {"keyword": prompt[:2000], "language_code": lang or c["language"], "location_name": country}
     if engine == "chatgpt/app":
         task["force_web_search"] = True
     res, err, ms = _dfs_task(LLM_APP_PATHS[engine], task)
@@ -3613,12 +3654,12 @@ def ask_llm_app(engine, prompt, location=None):
     return {"answer": str(text)[:8000], "citations": cites, "text_links": [], "searches": 1 if cites else 0, "tokens": None, "ms": ms}
 
 
-def ask_dfs(engine, prompt, location=None):
+def ask_dfs(engine, prompt, location=None, lang=None):
     if engine == AIO_ID:
-        return ask_aio(prompt, location)
+        return ask_aio(prompt, location, lang)
     if engine == "google/ai-mode":
-        return ask_ai_mode(prompt, location)
-    return ask_llm_app(engine, prompt, location)
+        return ask_ai_mode(prompt, location, lang)
+    return ask_llm_app(engine, prompt, location, lang)
 
 
 def _ent_key(s):
@@ -3837,6 +3878,163 @@ def market_mentions(p):
     return out, 200
 
 
+# ---------------------------------------------------------------- new project wizard
+WIZ_LANGS = {"en": "English", "es": "Spanish", "fr": "French", "de": "German", "it": "Italian", "pt": "Portuguese", "nl": "Dutch",
+             "sv": "Swedish", "pl": "Polish", "tr": "Turkish", "ar": "Arabic", "hi": "Hindi", "bn": "Bengali", "ja": "Japanese",
+             "ko": "Korean", "zh": "Chinese"}
+STAGES = ("top", "middle", "bottom")
+BRAND_KEYS = ("brand_name", "industry", "language", "country", "city", "short_description", "key_features", "detailed_description")
+
+
+def _clean_str(v, n):
+    return re.sub(r"\s+", " ", str(v or "")).strip()[:n]
+
+
+def _brand_context(b, site):
+    loc = ", ".join(x for x in (b.get("city"), b.get("country")) if x)
+    return (f"Business: {b.get('brand_name') or ''}\nWebsite: {site}\nIndustry: {b.get('industry') or ''}\n"
+            f"What it is: {b.get('short_description') or ''}\nWhat it offers: {b.get('key_features') or ''}\n"
+            f"Details: {b.get('detailed_description') or ''}\nLocation: {loc or 'not specified'}\n")
+
+
+def onboard_brand(p):
+    key = openrouter_key(None)
+    if not key:
+        return {"error": "No OpenRouter API key. Save one in Settings first."}, 400
+    try:
+        site = _normalize_url(str(p.get("url", "")))
+    except BlockedURL as e:
+        return {"error": str(e)}, 400
+    title, desc, text = _page_excerpt(site, 6000)
+    extra = ""
+    if 0 < len(text) < 2500:
+        parts = urllib.parse.urlsplit(site)
+        for path in ("/about/", "/about-us/", "/company/"):
+            _t, _d, x = _page_excerpt(f"{parts.scheme}://{parts.netloc}{path}", 3000)
+            if len(x) > 300:
+                extra = x
+                break
+    read = len(text) + len(extra) > 300
+    system = "You write short, factual brand profiles for a marketing agency. Reply with JSON only."
+    user = (f"Website: {site}\nPage title: {title or '(unknown)'}\nMeta description: {desc or '(none)'}\n"
+            f"Homepage text:\n<<<\n{text or '(the page could not be read; the site may block bots)'}\n>>>\n"
+            + (f"About page text:\n<<<\n{extra}\n>>>\n" if extra else "")
+            + "\nDescribe this business. Use the page text first and your own knowledge only where the text is missing. "
+            "Do not invent figures that are not in the text. Return only JSON with these keys: "
+            '{"brand_name": "the name customers use", "other_names": ["short names, legal names or ticker"], "industry": "2 to 4 words", '
+            '"language": "ISO 639-1 code of the site language", "country": "main country, in English", '
+            '"city": "main city and region if it serves a local area, otherwise empty", "short_description": "one sentence", '
+            '"key_features": "comma-separated list of what it offers", "detailed_description": "one paragraph of 70 to 120 words"}')
+    txt, err = or_chat(key, helper_model(), system, user, temperature=0.2, timeout=150)
+    if err:
+        return {"error": err}, 502
+    j = extract_json(txt)
+    if not isinstance(j, dict):
+        return {"error": "The model did not return a usable profile. Try again, or set a different helper model in Settings."}, 502
+    lang = _clean_str(j.get("language"), 5).lower()[:2]
+    others = [x for x in (_clean_str(v, 80) for v in (j.get("other_names") or []) if isinstance(v, str)) if x]
+    brand = {"brand_name": _clean_str(j.get("brand_name"), 100) or _bare_host(site), "other_names": others[:5],
+             "industry": _clean_str(j.get("industry"), 80), "language": lang if lang in WIZ_LANGS else "en",
+             "country": _clean_str(j.get("country"), 60) or "United States", "city": _clean_str(j.get("city"), 80),
+             "short_description": _clean_str(j.get("short_description"), 300), "key_features": _clean_str(j.get("key_features"), 1200),
+             "detailed_description": _clean_str(j.get("detailed_description"), 2000)}
+    return {"site": site, "brand": brand, "read": read}, 200
+
+
+def onboard_prompts(p):
+    key = openrouter_key(None)
+    if not key:
+        return {"error": "No OpenRouter API key. Save one in Settings first."}, 400
+    b = p.get("brand") if isinstance(p.get("brand"), dict) else {}
+    site = _clean_str(p.get("site"), 300)
+    try:
+        count = max(3, min(100, int(p.get("count", 12))))
+    except (TypeError, ValueError):
+        count = 12
+    lang = WIZ_LANGS.get(str(p.get("language") or b.get("language") or "en")[:2], "English")
+    system = "You help a marketing agency measure how AI assistants answer real customer questions. Reply with JSON only."
+    user = (_brand_context(b, site)
+            + f"\nWrite {count} prompts that potential customers would type into an AI assistant such as ChatGPT, Gemini or Google "
+            f"when looking for what this business offers. Write them in {lang}. Spread them evenly across three funnel stages: "
+            "top (discovering options or learning about the category), middle (comparing providers or approaches, understanding "
+            "costs and trade-offs), and bottom (ready to choose: the best provider for a specific need, recommendations, who to hire "
+            "or where to buy). Make them specific to this business's real offering and customers, not generic. If the business serves "
+            "a local area, include the location in some prompts. Do NOT mention the business or any of its names, so the test shows "
+            "whether AI recommends it on its own.\n"
+            'Return only JSON: {"prompts": [{"text": "...", "stage": "top or middle or bottom"}]}')
+    txt, err = or_chat(key, helper_model(), system, user, temperature=0.7, timeout=180)
+    if err:
+        return {"error": err}, 502
+    j = extract_json(txt)
+    items = j.get("prompts") if isinstance(j, dict) else j if isinstance(j, list) else None
+    if not isinstance(items, list):
+        return {"error": "The model did not return a usable list. Try again."}, 502
+    names = [x.lower() for x in [b.get("brand_name") or ""] + list(b.get("other_names") or []) if len(str(x)) >= 3]
+    out, seen = [], set()
+    for it in items:
+        t = _clean_str(it.get("text") if isinstance(it, dict) else it, 300)
+        if not t or t.lower() in seen or any(n in t.lower() for n in names):
+            continue
+        seen.add(t.lower())
+        st = str(it.get("stage") if isinstance(it, dict) else "").lower()
+        out.append({"text": t, "stage": next((s for s in STAGES if s in st), "middle")})
+    if not out:
+        return {"error": "No usable prompts came back. Try again."}, 502
+    out.sort(key=lambda x: STAGES.index(x["stage"]))
+    return {"prompts": out[:count]}, 200
+
+
+def _resolves(domain):
+    try:
+        socket.getaddrinfo(domain, 443)
+        return True
+    except Exception:
+        return False
+
+
+def onboard_competitors(p):
+    key = openrouter_key(None)
+    if not key:
+        return {"error": "No OpenRouter API key. Save one in Settings first."}, 400
+    b = p.get("brand") if isinstance(p.get("brand"), dict) else {}
+    site = _clean_str(p.get("site"), 300)
+    own = _bare_host(site) if site else ""
+    try:
+        count = max(2, min(10, int(p.get("count", 6))))
+    except (TypeError, ValueError):
+        count = 6
+    system = "You help a marketing agency map a client's competitors. Reply with JSON only."
+    user = (_brand_context(b, site)
+            + f"\nList {count} real competitors that this business's potential customers would also consider. Prefer firms of "
+            "similar size and focus; include very large firms only if customers would really compare them. Mark each as \"direct\" "
+            "(offers the same thing to the same customers) or \"indirect\" (a different kind of firm, or a much larger or smaller one, "
+            "that customers also consider). Give each one's main website domain. Only name companies you are confident exist.\n"
+            'Return only JSON: {"competitors": [{"name": "...", "domain": "example.com", "type": "direct or indirect"}]}')
+    txt, err = or_chat(key, helper_model(), system, user, temperature=0.3, timeout=150)
+    if err:
+        return {"error": err}, 502
+    j = extract_json(txt)
+    items = j.get("competitors") if isinstance(j, dict) else j if isinstance(j, list) else None
+    if not isinstance(items, list):
+        return {"error": "The model did not return a usable list. Try again."}, 502
+    brand = {"names": [b.get("brand_name") or ""] + list(b.get("other_names") or []), "domain": own}
+    out, seen = [], set()
+    for it in items:
+        if not isinstance(it, dict):
+            continue
+        name = _clean_str(it.get("name"), 80)
+        domain = _clean_domain(str(it.get("domain") or ""))
+        if not name or (domain and domain == own) or entity_pos(brand, [name]) or _ent_key(name) in seen:
+            continue
+        seen.add(_ent_key(name))
+        out.append({"name": name, "domain": domain, "type": "indirect" if str(it.get("type")).lower().startswith("indirect") else "direct"})
+    with ThreadPoolExecutor(max_workers=6) as ex:
+        found = list(ex.map(lambda c: bool(c["domain"]) and _resolves(c["domain"]), out))
+    for c, f in zip(out, found):
+        c["found"] = f
+    return {"competitors": out[:count]}, 200
+
+
 # ---------------------------------------------------------------- AI citations
 CITES = {}
 _CITE_LOCK = threading.Lock()
@@ -4017,7 +4215,7 @@ def _run_cite(job):
     def one(task):
         prompt, model = task
         if model in DFS_ENGINES:
-            r = ask_dfs(model, prompt, job.get("aio_location"))
+            r = ask_dfs(model, prompt, job.get("aio_location"), job.get("language"))
         else:
             r = ask_search(job["key"], model, prompt, job["engine"], job["location"])
         r.update({"prompt": prompt, "model": model})
@@ -4131,7 +4329,8 @@ def start_cite(p):
                "done": 0, "started_at": time.strftime("%Y-%m-%d %H:%M:%S"), "finished_at": "", "error": "",
                "results": [], "stop": False, "key": key, "sentiment": bool(p.get("sentiment", True)),
                "positions": bool(p.get("positions", True)), "helper": helper_model(),
-               "aio_location": str(p.get("aio_location") or "").strip()[:120] or None}
+               "aio_location": str(p.get("aio_location") or "").strip()[:120] or None,
+               "language": (lambda x: x if x in WIZ_LANGS else None)(str(p.get("language") or "")[:2].lower())}
         CITES[job["id"]] = job
     threading.Thread(target=_run_cite, args=(job,), daemon=True).start()
     return {"id": job["id"]}, 200
@@ -5006,6 +5205,15 @@ class Handler(BaseHTTPRequestHandler):
                                             payload.get("text", ""), payload.get("question", ""),
                                             "fetch" if payload.get("mode") == "fetch" else "text",
                                             str(payload.get("engine", "openrouter"))))
+            if path == "/api/onboard/brand":
+                body, code = onboard_brand(payload)
+                return self._json(body, code)
+            if path == "/api/onboard/prompts":
+                body, code = onboard_prompts(payload)
+                return self._json(body, code)
+            if path == "/api/onboard/competitors":
+                body, code = onboard_competitors(payload)
+                return self._json(body, code)
             if path == "/api/market":
                 body, code = market_mentions(payload)
                 return self._json(body, code)
