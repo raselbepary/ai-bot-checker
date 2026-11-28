@@ -321,6 +321,35 @@ code{font:13px/1.4 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;backgrou
 .rivlist li .where{display:block;color:var(--muted);font-size:12.5px;margin-top:2px}
 .rivlist li a{word-break:break-all}
 
+/* ---------------------------------------------------------------- new project wizard */
+.wizdots{display:flex;gap:8px;justify-content:center;margin:2px 0 20px}
+.wizdots span{width:9px;height:9px;border-radius:50%;background:var(--line-strong)}
+.wizdots span.on{background:var(--ink)}
+.wizh{font:800 24px/1.2 var(--display);font-stretch:112%;margin:0 0 6px}
+.wiznote{background:var(--sunk);border:1px solid var(--line);border-radius:10px;padding:12px 14px;font-size:13.5px;color:var(--ink-2);margin:0 0 16px}
+.wiznote.warn{background:var(--warn-bg);border-color:transparent;color:var(--warn)}
+#wiz .grid2{gap:14px 20px}
+.wizrows{display:flex;flex-direction:column;gap:8px}
+.wizrow{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.wizrow input[type=text]{flex:1 1 240px;width:auto}
+.wizrow select{width:auto;flex:0 0 auto}
+.wizrow .del{border:0;background:none;box-shadow:none;color:var(--bad);min-height:0;padding:8px}
+.wizrow .del:hover{background:var(--bad-bg)}
+.wizrow .del svg{width:17px;height:17px;display:block}
+.wizrow .flag{font-size:12px;color:var(--warn);font-weight:600}
+.wizadd{border:1px dashed var(--line-strong);border-radius:12px;padding:14px 16px;margin-top:14px;background:var(--sunk)}
+.engcards{display:grid;grid-template-columns:repeat(auto-fill,minmax(270px,1fr));gap:12px;margin:12px 0 16px}
+.engcard{display:flex;gap:12px;align-items:flex-start;border:1px solid var(--line);border-radius:12px;padding:14px;cursor:pointer;background:var(--surface);transition:border-color .15s}
+.engcard:hover{border-color:var(--line-strong)}
+.engcard:has(input:checked){border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft)}
+.engcard.off{opacity:.55;cursor:not-allowed}
+.engcard .mono{flex:none;width:40px;height:40px;border-radius:10px;display:grid;place-items:center;font:800 14px/1 var(--display);color:#fff}
+.engcard b{display:block;font-size:15px}
+.engcard small{display:block;color:var(--muted);font-size:12.5px;margin-top:2px}
+.engcard small.eid{font:11.5px/1.4 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;color:var(--faint);word-break:break-all}
+.engcard input{margin-left:auto}
+.wiznav{justify-content:center;margin-top:24px}
+
 /* ---------------------------------------------------------------- report options */
 .secpick label{display:flex;gap:10px;align-items:flex-start;padding:9px 0;border-bottom:1px solid var(--line-soft);font-size:14px;cursor:pointer}
 .secpick label:last-child{border-bottom:0}
