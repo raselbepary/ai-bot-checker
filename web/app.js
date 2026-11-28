@@ -723,7 +723,8 @@ const CITE_FIELDS = ['citeDomain', 'citeBrand', 'citeComp', 'citePrompts', 'cite
 function renderCiteModels(){
   const box = $('#citeModels'); if (!box) return;
   const prev = new Set($$('.cite-model:checked').map(c => c.value));
-  const list = currentModels();
+  const pe = ((activeProject() || {}).engines || []).filter(m => !isDfs(m));
+  const list = [...new Set(currentModels().concat(pe))];
   const dfs = (SETTINGS && SETTINGS.dataforseo) || {};
   const shown = new Set($$('.cite-model').map(c => c.value));
   box.innerHTML = list.map((m, i) => `<label><input type="checkbox" class="cite-model" value="${esc(m)}" ${(prev.size ? prev.has(m) : i < 3) ? 'checked' : ''}> ${esc(m)}</label>`).join('')
@@ -768,7 +769,8 @@ async function startCite(){
   $('#citeStatus').textContent = 'Starting…';
   try{
     const d = await post('/api/cite/start', {domain: $('#citeDomain').value, brands: $('#citeBrand').value, competitors: $('#citeComp').value,
-      prompts, models, engine: $('#citeEngine').value, location, sentiment: $('#citeSentiment').checked, positions: $('#citePositions').checked});
+      prompts, models, engine: $('#citeEngine').value, location, sentiment: $('#citeSentiment').checked, positions: $('#citePositions').checked,
+      language: ((activeProject() || {}).language) || '', aio_location: ((activeProject() || {}).country) || ''});
     if (d.error){ $('#citeStatus').textContent = d.error; $('#citeBtn').disabled = false; return; }
     pollCite(d.id);
   }catch(e){ $('#citeStatus').textContent = 'Could not start the test: ' + e.message; $('#citeBtn').disabled = false; }
@@ -1029,6 +1031,7 @@ function applyProject(p, openLatest){
   $('#citeComp').value = (p.competitors || []).join(', ');
   $('#citeLocation').value = p.location || '';
   $('#citePrompts').value = (p.questions || []).join('\n');
+  if ((p.engines || []).length){ renderCiteModels(); $$('.cite-model').forEach(cb => { cb.checked = p.engines.includes(cb.value); }); }
   $('#cmpSite').value = site; store('abvc_cmp_site', site);
   $('#cmpComps').value = cmpCompsFromProject(p).join('\n'); store('abvc_cmp_comps', $('#cmpComps').value);
   const form = {}; CITE_FIELDS.forEach(f => form[f] = $('#' + f).value); store('abvc_cite_form', JSON.stringify(form));
@@ -1112,7 +1115,7 @@ function openProjectForm(p){
   $('#projForm').scrollIntoView({behavior: 'smooth', block: 'start'});
   $('#pName').focus();
 }
-$('#projNew').onclick = () => openProjectForm(null);
+$('#projNew').onclick = () => openWizard();
 $('#projCancel').onclick = () => { $('#projForm').classList.add('hidden'); EDITING = null; };
 $('#projSave').onclick = async () => {
   const questions = $('#pQuestions').value.split('\n').map(s => s.trim()).filter(Boolean);
@@ -2005,6 +2008,14 @@ function renderCiteAudit(){
     const rs = ok.filter(r => r.model === m);
     return [`${engineLabel(m)} (of ${rs.length})`, rs.filter(r => r.brand.mentioned).length, false];
   }));
+  const pj = activeProject();
+  const stageOf = new Map(((pj && hostOf(pj.site) === d.domain && pj.prompts) || []).filter(x => x.stage).map(x => [x.text, x.stage]));
+  const stRows = ['top', 'middle', 'bottom'].map(st => {
+    const qs2 = [...byq.entries()].filter(([q]) => stageOf.get(q) === st);
+    return [`${STAGE_LABELS[st]} (of ${qs2.length})`, qs2.filter(([, rs]) => rs.some(r => r.brand.mentioned)).length, false, qs2.length];
+  }).filter(r => r[3]);
+  ['#citeStageHead', '#citeStageNote'].forEach(s => $(s).classList.toggle('hidden', !stRows.length));
+  $('#citeStages').innerHTML = stRows.length ? bars(stRows.map(r => r.slice(0, 3))) : '';
   const comps = (ok.find(r => r.competitors) || {competitors: []}).competitors.map(c => c.label);
   const peerRows = comps.map((label, i) => [label, ok.filter(r => ((r.competitors || [])[i] || {}).mentioned).length, false]);
   $('#citePeers').innerHTML = comps.length ? bars(peerRows.concat([[`${d.domain} (you)`, namedA, true]]).sort((a, b) => b[1] - a[1]))
@@ -2175,6 +2186,238 @@ $('#marketBtn').onclick = async () => {
   }catch(e){ $('#marketNote').textContent = 'Could not check: ' + e.message; }
   finally{ $('#marketBtn').disabled = false; }
 };
+
+/* ---------------------------------------------------------------- new project wizard */
+const WIZ_LANGS = [['en', 'English'], ['es', 'Spanish'], ['fr', 'French'], ['de', 'German'], ['it', 'Italian'], ['pt', 'Portuguese'], ['nl', 'Dutch'],
+  ['sv', 'Swedish'], ['pl', 'Polish'], ['tr', 'Turkish'], ['ar', 'Arabic'], ['hi', 'Hindi'], ['bn', 'Bengali'], ['ja', 'Japanese'], ['ko', 'Korean'], ['zh', 'Chinese']];
+const WIZ_COUNTRIES = [['United States', 'US'], ['United Kingdom', 'GB'], ['Canada', 'CA'], ['Australia', 'AU'], ['Ireland', 'IE'], ['New Zealand', 'NZ'],
+  ['India', 'IN'], ['Bangladesh', 'BD'], ['Singapore', 'SG'], ['United Arab Emirates', 'AE'], ['Germany', 'DE'], ['France', 'FR'], ['Spain', 'ES'],
+  ['Italy', 'IT'], ['Netherlands', 'NL'], ['Sweden', 'SE'], ['South Africa', 'ZA'], ['Brazil', 'BR'], ['Mexico', 'MX'], ['Japan', 'JP']];
+const STAGE_LABELS = {top: 'Top of funnel', middle: 'Middle of funnel', bottom: 'Bottom of funnel'};
+const TRASH_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6M10 11v6M14 11v6"/></svg>';
+let WIZ = null;
+const stageOptions = v => Object.entries(STAGE_LABELS).map(([k, l]) => `<option value="${k}" ${k === v ? 'selected' : ''}>${l}</option>`).join('');
+
+function wizShow(step){
+  WIZ.step = step;
+  $$('#wiz .wizstep').forEach(s => s.classList.toggle('hidden', Number(s.dataset.step) !== step));
+  $('#wizDots').innerHTML = [1, 2, 3, 4, 5].map(i => `<span class="${i <= step ? 'on' : ''}"></span>`).join('');
+  $('#wBack').classList.toggle('hidden', step === 1);
+  $('#wNext').classList.toggle('hidden', step === 1);
+  $('#wNext').disabled = false;
+  $('#wNext').textContent = step === 5 ? 'Complete setup' : 'Continue';
+  if (step === 3) renderWizPrompts();
+  if (step === 4) renderWizComps();
+  if (step === 5) renderWizEngines();
+  $('#wiz').scrollIntoView({block: 'start', behavior: 'smooth'});
+}
+function openWizard(){
+  WIZ = {step: 1, site: '', brand: null, prompts: null, comps: null, engines: null};
+  $('#projForm').classList.add('hidden');
+  $('#wiz').classList.remove('hidden');
+  $('#wUrl').value = ''; $('#wStatus1').textContent = '';
+  $('#wLang').innerHTML = WIZ_LANGS.map(([c, n]) => `<option value="${c}">${n}</option>`).join('');
+  $('#wCountry').innerHTML = WIZ_COUNTRIES.map(([n]) => `<option>${esc(n)}</option>`).join('');
+  $('#wNewStage').innerHTML = stageOptions('bottom');
+  wizShow(1);
+  $('#wUrl').focus();
+}
+function wizBrandFromForm(){
+  return {brand_name: $('#wName').value.trim(), other_names: splitList($('#wOther').value), industry: $('#wIndustry').value.trim(),
+    language: $('#wLang').value, country: $('#wCountry').value, city: $('#wCity').value.trim(), short_description: $('#wShort').value.trim(),
+    key_features: $('#wFeatures').value.trim(), detailed_description: $('#wDetail').value.trim()};
+}
+function wizFillBrand(b){
+  if (![...$('#wCountry').options].some(o => o.value === b.country)) $('#wCountry').insertAdjacentHTML('beforeend', `<option>${esc(b.country)}</option>`);
+  $('#wName').value = b.brand_name || ''; $('#wOther').value = (b.other_names || []).join(', '); $('#wIndustry').value = b.industry || '';
+  $('#wLang').value = b.language || 'en'; $('#wCountry').value = b.country || 'United States'; $('#wCity').value = b.city || '';
+  $('#wShort').value = b.short_description || ''; $('#wFeatures').value = b.key_features || ''; $('#wDetail').value = b.detailed_description || '';
+}
+async function wizAnalyze(){
+  const url = $('#wUrl').value.trim();
+  if (!url){ $('#wStatus1').textContent = 'Enter the website address.'; return; }
+  $('#wAnalyze').disabled = true;
+  $('#wStatus1').textContent = 'Reading the website and drafting the brand profile. This takes about 20 to 40 seconds…';
+  try{
+    const d = await post('/api/onboard/brand', {url});
+    if (d.error){ $('#wStatus1').textContent = d.error; return; }
+    WIZ.site = d.site; WIZ.brand = d.brand; WIZ.prompts = null; WIZ.comps = null; WIZ.engines = null;
+    wizFillBrand(d.brand);
+    $('#wReadNote').className = 'wiznote' + (d.read ? '' : ' warn');
+    $('#wReadNote').textContent = d.read
+      ? 'Drafted by AI from the website. If anything is wrong or missing, correct it here.'
+      : "We couldn't read the website, probably because it blocks bots (for example with Cloudflare). This draft is based on what the AI model already knows about the business, so check it carefully.";
+    $('#wStatus1').textContent = '';
+    wizShow(2);
+  }catch(e){ $('#wStatus1').textContent = 'Could not analyze the site: ' + e.message; }
+  finally{ $('#wAnalyze').disabled = false; }
+}
+$('#wAnalyze').onclick = wizAnalyze;
+$('#wUrl').addEventListener('keydown', e => { if (e.key === 'Enter') wizAnalyze(); });
+
+function renderWizPrompts(){
+  const ps = WIZ.prompts || [];
+  $('#wPrompts').innerHTML = ps.map((p, i) => `<div class="wizrow"><input type="text" class="wp-text" value="${esc(p.text)}" aria-label="Prompt ${i + 1}">
+    <select class="wp-stage" aria-label="Funnel stage">${stageOptions(p.stage)}</select>
+    <button class="del" data-wpdel="${i}" title="Remove" aria-label="Remove prompt">${TRASH_SVG}</button></div>`).join('')
+    || '<div class="note" style="margin:0">No prompts yet.</div>';
+  $$('[data-wpdel]').forEach(b => b.onclick = () => { readWizPrompts(); WIZ.prompts.splice(Number(b.dataset.wpdel), 1); renderWizPrompts(); });
+  $$('#wPrompts .wp-stage').forEach(s => s.onchange = () => { readWizPrompts(); wizPromptCount(); });
+  wizPromptCount();
+}
+function wizPromptCount(){
+  const ps = WIZ.prompts || [], by = s => ps.filter(p => p.stage === s).length;
+  $('#wPromptCount').textContent = ps.length ? `${plural(ps.length, 'prompt')}: ${by('top')} top, ${by('middle')} middle, ${by('bottom')} bottom of funnel` : '';
+}
+function readWizPrompts(){
+  if (WIZ.step !== 3) return;
+  WIZ.prompts = $$('#wPrompts .wizrow').map(r => ({text: r.querySelector('.wp-text').value.trim(), stage: r.querySelector('.wp-stage').value})).filter(p => p.text);
+}
+async function wizGenPrompts(){
+  $('#wStatus3').textContent = 'Writing prompts for this business. This takes about 20 to 60 seconds…';
+  $('#wRegen').disabled = true; $('#wNext').disabled = true;
+  try{
+    const d = await post('/api/onboard/prompts', {brand: WIZ.brand, site: WIZ.site, count: Number($('#wGenCount').value), language: WIZ.brand.language});
+    if (d.error){ $('#wStatus3').textContent = d.error; return; }
+    WIZ.prompts = d.prompts; $('#wStatus3').textContent = '';
+    renderWizPrompts();
+  }catch(e){ $('#wStatus3').textContent = 'Could not suggest prompts: ' + e.message; }
+  finally{ $('#wRegen').disabled = false; $('#wNext').disabled = false; }
+}
+$('#wRegen').onclick = () => {
+  readWizPrompts();
+  if ((WIZ.prompts || []).length && !confirm('Replace the current prompts with new suggestions?')) return;
+  wizGenPrompts();
+};
+$('#wAddPrompt').onclick = () => {
+  const t = $('#wNewPrompt').value.trim(); if (!t) return;
+  readWizPrompts();
+  WIZ.prompts = (WIZ.prompts || []).concat([{text: t, stage: $('#wNewStage').value}]);
+  $('#wNewPrompt').value = ''; renderWizPrompts();
+};
+
+function renderWizComps(){
+  const cs = WIZ.comps || [];
+  $('#wComps').innerHTML = cs.map((c, i) => `<div class="wizrow"><input type="text" class="wc-name" value="${esc(c.name)}" aria-label="Competitor name">
+    <input type="text" class="wc-domain" value="${esc(c.domain || '')}" placeholder="domain.com" aria-label="Competitor domain">
+    <select class="wc-type" aria-label="Competitor type"><option value="direct" ${c.type !== 'indirect' ? 'selected' : ''}>Direct competitor</option><option value="indirect" ${c.type === 'indirect' ? 'selected' : ''}>Indirect competitor</option></select>
+    ${c.found === false ? '<span class="flag" title="This domain did not resolve. Check it.">Check domain</span>' : ''}
+    <button class="del" data-wcdel="${i}" title="Remove" aria-label="Remove competitor">${TRASH_SVG}</button></div>`).join('')
+    || '<div class="note" style="margin:0">No competitors yet.</div>';
+  $$('[data-wcdel]').forEach(b => b.onclick = () => { readWizComps(); WIZ.comps.splice(Number(b.dataset.wcdel), 1); renderWizComps(); });
+}
+function readWizComps(){
+  if (WIZ.step !== 4) return;
+  const old = WIZ.comps || [];
+  WIZ.comps = $$('#wComps .wizrow').map((r, i) => {
+    const name = r.querySelector('.wc-name').value.trim(), domain = r.querySelector('.wc-domain').value.trim().replace(/^https?:\/\//, '').replace(/\/.*$/, '');
+    return {name, domain, type: r.querySelector('.wc-type').value, found: (old[i] && old[i].domain === domain) ? old[i].found : undefined};
+  }).filter(c => c.name || c.domain);
+}
+async function wizGenComps(){
+  $('#wStatus4').textContent = 'Finding likely competitors…'; $('#wNext').disabled = true;
+  try{
+    const d = await post('/api/onboard/competitors', {brand: WIZ.brand, site: WIZ.site, count: 6});
+    if (d.error){ $('#wStatus4').textContent = d.error; WIZ.comps = WIZ.comps || []; return; }
+    WIZ.comps = d.competitors; $('#wStatus4').textContent = '';
+    renderWizComps();
+  }catch(e){ $('#wStatus4').textContent = 'Could not suggest competitors: ' + e.message; }
+  finally{ $('#wNext').disabled = false; }
+}
+$('#wAddComp').onclick = () => {
+  const name = $('#wNewCompName').value.trim(), domain = $('#wNewCompDomain').value.trim().replace(/^https?:\/\//, '').replace(/\/.*$/, '');
+  if (!name && !domain) return;
+  readWizComps();
+  WIZ.comps = (WIZ.comps || []).concat([{name: name || domain, domain, type: $('#wNewCompType').value}]);
+  $('#wNewCompName').value = ''; $('#wNewCompDomain').value = ''; renderWizComps();
+};
+
+function wizEngineDefs(){
+  const dfs = ((SETTINGS || {}).dataforseo || {}).ready, ms = currentModels();
+  const pick = (re, fb) => ms.find(m => re.test(m)) || fb;
+  return [
+    {id: dfs ? 'chatgpt/app' : pick(/^openai\//, 'openai/gpt-4o-mini'), name: 'ChatGPT', mono: 'C', color: '#0f766e',
+      desc: dfs ? 'The real ChatGPT app, via DataForSEO' : 'OpenAI model with web search, via OpenRouter', on: true},
+    {id: dfs ? 'gemini/app' : pick(/^google\/gemini/, 'google/gemini-2.0-flash-001'), name: 'Gemini', mono: 'G', color: '#4f46e5',
+      desc: dfs ? 'The real Gemini app, via DataForSEO' : 'Google Gemini model with web search, via OpenRouter', on: true},
+    {id: AIO_ID, name: 'Google AI Overviews', mono: 'AO', color: '#2563eb', desc: 'From real Google results, via DataForSEO', needs: !dfs, on: true},
+    {id: 'google/ai-mode', name: 'Google AI Mode', mono: 'AM', color: '#1e3a8a', desc: "Google's AI search tab, via DataForSEO", needs: !dfs, on: false},
+    {id: pick(/^anthropic\//, 'anthropic/claude-3.5-haiku'), name: 'Claude', mono: 'Cl', color: '#c2410c', desc: 'Anthropic model with web search, via OpenRouter', on: true},
+    {id: pick(/^perplexity\//, 'perplexity/sonar'), name: 'Perplexity', mono: 'P', color: '#0e7490', desc: 'Perplexity model with live search, via OpenRouter', on: false},
+  ];
+}
+function renderWizEngines(){
+  const defs = wizEngineDefs();
+  if (!WIZ.engines) WIZ.engines = defs.filter(d => d.on && !d.needs).map(d => d.id);
+  $('#wEngines').innerHTML = defs.map(d => `<label class="engcard${d.needs ? ' off' : ''}"><span class="mono" style="background:${d.color}" aria-hidden="true">${d.mono}</span>
+    <span><b>${esc(d.name)}</b><small>${esc(d.needs ? 'Needs a DataForSEO login in Settings' : d.desc)}</small><small class="eid">${esc(d.id)}</small></span>
+    <input type="checkbox" class="w-eng" value="${esc(d.id)}" ${WIZ.engines.includes(d.id) && !d.needs ? 'checked' : ''} ${d.needs ? 'disabled' : ''} aria-label="${esc(d.name)}"></label>`).join('');
+  $$('.w-eng').forEach(c => c.onchange = () => { readWizEngines(); wizEngCount(); });
+  wizEngCount();
+}
+function readWizEngines(){ if ($('.w-eng')) WIZ.engines = $$('.w-eng:checked').map(c => c.value); }
+function wizEngCount(){
+  const n = (WIZ.engines || []).length, total = $$('.w-eng:not(:disabled)').length, q = (WIZ.prompts || []).length;
+  $('#wEngCount').textContent = `Tracking ${n} of ${total} engines.`;
+  $('#wRunEst').textContent = n ? `(${plural(q, 'prompt')} × ${plural(n, 'engine')} = ${plural(q * n, 'answer')})` : '';
+  $('#wNext').disabled = WIZ.step === 5 && !n;
+}
+
+async function wizComplete(){
+  readWizEngines();
+  const b = WIZ.brand;
+  const code = (WIZ_COUNTRIES.find(c => c[0] === b.country) || [b.country, ''])[1];
+  const cityParts = b.city ? b.city.split(',').map(s => s.trim()) : [];
+  const loc = cityParts.length ? [cityParts[0], cityParts[1] || '', code || b.country].join(', ') : '';
+  $('#wNext').disabled = true; $('#wStatus5').textContent = 'Saving the project…';
+  try{
+    const d = await post('/api/projects/save', {id: '', name: b.brand_name.slice(0, 80), site: WIZ.site,
+      brands: [b.brand_name].concat(b.other_names || []).slice(0, 10), location: loc, questions: [], competitors: [],
+      prompts: WIZ.prompts, competitor_meta: WIZ.comps, engines: WIZ.engines, language: b.language, country: b.country, brand_book: b});
+    if (d.error){ $('#wStatus5').textContent = d.error; $('#wNext').disabled = false; return; }
+    const runNow = $('#wRunNow').checked;
+    $('#wiz').classList.add('hidden');
+    await loadProjects();
+    $('#projectSel').value = d.id;
+    applyProject(activeProject(), true);
+    WIZ = null;
+    if (runNow){
+      location.hash = '#/cite';
+      setTimeout(() => { if ($('#citeBtn') && !$('#citeBtn').disabled) $('#citeBtn').click(); }, 800);
+    }
+  }catch(e){ $('#wStatus5').textContent = 'Could not save: ' + e.message; $('#wNext').disabled = false; }
+}
+
+$('#wNext').onclick = async () => {
+  if (WIZ.step === 2){
+    const b = wizBrandFromForm();
+    if (!b.brand_name){ $('#wStatus2').textContent = 'Add the brand name.'; return; }
+    $('#wStatus2').textContent = '';
+    WIZ.brand = b;
+    wizShow(3);
+    if (!WIZ.prompts) await wizGenPrompts();
+    return;
+  }
+  if (WIZ.step === 3){
+    readWizPrompts();
+    if (!WIZ.prompts.length){ $('#wStatus3').textContent = 'Add at least one prompt.'; return; }
+    if (WIZ.prompts.length > citeMax()){ $('#wStatus3').textContent = `Use up to ${citeMax()} prompts.`; return; }
+    wizShow(4);
+    if (!WIZ.comps) await wizGenComps();
+    return;
+  }
+  if (WIZ.step === 4){ readWizComps(); if (WIZ.comps.length > 10){ $('#wStatus4').textContent = 'Use up to 10 competitors.'; return; } wizShow(5); return; }
+  if (WIZ.step === 5) await wizComplete();
+};
+$('#wBack').onclick = () => {
+  readWizPrompts(); readWizComps(); if (WIZ.step === 5) readWizEngines();
+  wizShow(WIZ.step - 1);
+};
+$('#wCancel').onclick = () => {
+  if (WIZ && WIZ.step > 1 && !confirm('Close the wizard? Nothing has been saved yet.')) return;
+  $('#wiz').classList.add('hidden'); WIZ = null;
+};
+$('#wManual').onclick = () => { $('#wiz').classList.add('hidden'); WIZ = null; openProjectForm(null); };
 
 /* ---------------------------------------------------------------- start */
 async function init(){
