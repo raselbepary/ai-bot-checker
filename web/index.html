@@ -21,6 +21,7 @@
     <nav aria-label="Clients">
       <a href="#/dashboard" data-page="dashboard"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="9" rx="1"/><rect x="14" y="3" width="7" height="5" rx="1"/><rect x="14" y="12" width="7" height="9" rx="1"/><rect x="3" y="16" width="7" height="5" rx="1"/></svg><span>Dashboard</span></a>
       <a href="#/tasks" data-page="tasks"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg><span>Tasks</span></a>
+      <a href="#/content" data-page="content"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg><span>Content</span></a>
       <a href="#/projects" data-page="projects"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg><span>Projects</span></a>
       <a href="#/reports" data-page="reports"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><rect x="8" y="2" width="8" height="4" rx="1" ry="1"/></svg><span>Reports</span></a>
       <a href="#/monitor" data-page="monitor"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg><span>Monitoring</span></a>
@@ -120,6 +121,75 @@
             <select id="tNewPrio" style="width:auto"><option value="high">High</option><option value="medium" selected>Medium</option><option value="low">Low</option></select>
             <button id="tAdd">Add task</button>
           </div>
+        </section>
+      </div>
+    </div>
+
+    <div class="page hidden" id="page-content">
+      <header class="pagehead">
+        <h1>Content</h1>
+        <p class="lede">Turn visibility gaps into pages AI can quote: briefs and drafts for the questions competitors win, plans to optimize existing pages, and better pages than the ones AI cites today.</p>
+      </header>
+      <div class="empty" id="contentEmpty">Choose a client in the sidebar to work on their content. <a class="links" href="#/projects">Go to projects</a></div>
+      <div id="contentMain" class="hidden">
+        <section class="panel">
+          <h2>Create content</h2>
+          <div class="seg" role="group" aria-label="Kind of content" style="margin:10px 0 14px">
+            <button aria-pressed="true" data-ckind="answer">Answer a question</button><button aria-pressed="false" data-ckind="optimize">Optimize a page</button><button aria-pressed="false" data-ckind="from_url">From a cited page</button>
+          </div>
+          <div data-cform="answer">
+            <label class="fld" for="cGap">Questions competitors win <span class="note" style="margin:0;font-weight:400">from the latest citation test</span></label>
+            <select id="cGap"></select>
+            <label class="fld" for="cTopic" style="margin-top:12px">Question or topic</label>
+            <input id="cTopic" type="text" placeholder="For example: Best emergency AC repair in Dallas">
+          </div>
+          <div data-cform="optimize" class="hidden">
+            <label class="fld" for="cOptUrl">Page on the client's site</label>
+            <input id="cOptUrl" type="text" placeholder="https://www.example.com/services/">
+          </div>
+          <div data-cform="from_url" class="hidden">
+            <label class="fld" for="cCited">Pages AI cites instead of the client <span class="note" style="margin:0;font-weight:400">from the latest citation test</span></label>
+            <select id="cCited"></select>
+            <label class="fld" for="cFromUrl" style="margin-top:12px">Page address</label>
+            <input id="cFromUrl" type="text" placeholder="https://www.directory.com/best-hvac-dallas">
+          </div>
+          <div class="row" style="margin-top:14px">
+            <label class="note" for="cModel" style="margin:0">Model</label><select id="cModel" style="width:auto;max-width:320px"></select>
+            <button id="cBrief">Write brief</button><span class="note" style="margin:0" id="cStatus"></span>
+          </div>
+        </section>
+        <section class="panel">
+          <h2>Content pieces</h2>
+          <div class="tablewrap" style="margin-top:8px"><table id="cList"></table></div>
+        </section>
+        <section class="panel hidden" id="cEditor">
+          <div class="row" style="justify-content:space-between">
+            <h2 style="margin:0">Edit</h2>
+            <div class="row" style="gap:8px"><label class="note" for="cEdStatus" style="margin:0">Status</label>
+              <select id="cEdStatus" style="width:auto"><option value="brief">Brief</option><option value="draft">Draft</option><option value="approved">Approved</option><option value="published">Published</option></select></div>
+          </div>
+          <label class="fld" for="cEdTitle" style="margin-top:12px">Title</label><input id="cEdTitle" type="text">
+          <div class="grid2" style="margin-top:12px">
+            <div><label class="fld" for="cEdBrief">Brief</label><textarea id="cEdBrief" rows="22" style="font-size:13.5px"></textarea></div>
+            <div><label class="fld" for="cEdDraft">Draft <span class="note" style="margin:0;font-weight:400">Markdown; [confirm: …] marks facts to check</span></label><textarea id="cEdDraft" rows="22" style="font-size:13.5px"></textarea></div>
+          </div>
+          <div class="row" style="margin-top:12px">
+            <button id="cDraft">Write draft from brief</button><button class="ghost" id="cSave">Save</button>
+            <button class="ghost" id="cCopy">Copy draft</button><button class="ghost" id="cDownload">Download .md</button>
+            <button class="ghost" id="cWp">Send to WordPress as draft</button><button class="ghost danger" id="cDelete">Delete</button>
+            <span class="note" style="margin:0" id="cEdNote"></span>
+          </div>
+          <details class="once" id="cFaqBox"><summary>FAQ structured data from the draft</summary>
+            <p class="note" style="margin:4px 0 6px">Paste into the page as a JSON-LD script (for example with an SEO plugin's schema field).</p>
+            <pre class="text" id="cFaq"></pre></details>
+          <details class="once" style="margin-top:10px"><summary>WordPress connection for this client</summary>
+            <p class="note" style="margin:6px 0">Drafts are created as unpublished posts. Use a WordPress <strong>application password</strong> (Users, Profile, Application passwords), not the normal login password. It is stored on the server only.</p>
+            <input id="wpUrl" type="text" placeholder="WordPress address, if different from the website (for example https://blog.example.com)" style="margin-bottom:8px">
+            <div class="row"><input id="wpUser" type="text" placeholder="WordPress username" style="flex:1;min-width:160px" autocomplete="off">
+              <input id="wpPass" type="password" placeholder="Application password" style="flex:1;min-width:200px" autocomplete="new-password">
+              <button class="ghost" id="wpSave">Save and test</button><a class="links" style="margin:0" id="wpDisconnect">Disconnect</a></div>
+            <div class="note" id="wpNote"></div>
+          </details>
         </section>
       </div>
     </div>
@@ -762,6 +832,15 @@
           <div id="citeTrend"></div>
           <div class="subhead">Share of voice</div>
           <div class="tablewrap"><table id="citeSov"></table></div>
+        </section>
+        <section class="panel hidden" id="citeRatePanel">
+          <div class="row" style="justify-content:space-between">
+            <h2 style="margin:0">Visibility rate by prompt</h2>
+            <div class="row" style="gap:8px"><label class="note" for="rateRuns" style="margin:0">Across the last</label>
+              <select id="rateRuns" style="width:auto"><option value="4">4 tests</option><option value="8" selected>8 tests</option><option value="12">12 tests</option><option value="30">30 tests</option></select></div>
+          </div>
+          <div class="note" id="rateNote" style="margin:6px 0 10px"></div>
+          <div class="tablewrap"><table id="rateTable"></table></div>
         </section>
         <section class="panel hidden" id="citeAuditPanel">
           <h2>Answer audit</h2>
