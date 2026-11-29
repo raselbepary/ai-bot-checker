@@ -5809,6 +5809,46 @@ def traffic_refresh(p):
     return out, 200
 
 
+# ---------------------------------------------------------------- agency portfolio
+def portfolio():
+    projs = load_projects()
+    hosts = {_bare_host(p["site"]) for p in projs}
+    cites = {}
+    for path in _json_files_newest_first(_cite_dir()):
+        try:
+            with open(path, encoding="utf-8") as f:
+                j = json.load(f)
+        except Exception:
+            continue
+        h = _clean_domain(j.get("domain", ""))
+        if h in hosts and j.get("results") and j.get("status") != "running" and len(cites.get(h, [])) < 2:
+            s = j.get("summary") or cite_summary(j)
+            cites.setdefault(h, []).append(dict(s, at=(j.get("started_at") or "")[:10]))
+    rows = []
+    for p in projs:
+        pid, host = p["id"], _bare_host(p["site"])
+        cs = cites.get(host, [])
+        vis = cs[0].get("score") if cs else None
+        prev = cs[1].get("score") if len(cs) > 1 else None
+        tr = load_traffic(pid).get("ga4") or {}
+        rv = (load_reviews(pid).get("latest") or {}).get("summary") or {}
+        td = load_tasks(pid)
+        open_t = [t for t in td["tasks"] if t["status"] in ("pending", "in_progress", "in_review")]
+        snap = td.get("snapshot") or {}
+        m = monitor_defaults(p.get("monitor"))
+        rows.append({"id": pid, "name": p["name"], "site": p["site"],
+                     "visibility": vis, "visibility_change": (vis - prev) if vis is not None and prev is not None else None,
+                     "named_q": cs[0].get("named_q") if cs else None, "questions": cs[0].get("questions") if cs else None,
+                     "tested_at": cs[0].get("at") if cs else "",
+                     "ai_visits": tr.get("ai_sessions"), "ai_change": tr.get("ai_change"), "reviews": rv.get("score"),
+                     "geo": snap.get("geo"), "speed": (snap.get("speed") or {}).get("score"),
+                     "open": len(open_t), "high": sum(1 for t in open_t if t.get("priority") == "high"),
+                     "monitor": {k: m.get(k) for k in ("enabled", "frequency", "last_run", "last_summary", "next_run", "scan", "cite", "dashboard", "traffic", "reviews")},
+                     "running": MON_RUNNING.get(pid, ""), "alert": bool(re.search(r"problem", m.get("last_summary") or "")),
+                     "last_report": ((list_reports(pid)["reports"] or [{}])[0].get("created_at") or "")[:10]})
+    return {"clients": rows, "now": time.time()}
+
+
 # ---------------------------------------------------------------- AI citations
 CITES = {}
 _CITE_LOCK = threading.Lock()
@@ -6909,6 +6949,8 @@ class Handler(BaseHTTPRequestHandler):
         elif path == "/api/cite/rates":
             q = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
             self._json(prompt_rates((q.get("domain") or [""])[0], (q.get("runs") or ["8"])[0]))
+        elif path == "/api/portfolio":
+            self._json(portfolio())
         elif path == "/api/dash":
             q = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
             body, code = dash_state((q.get("project") or [""])[0])
