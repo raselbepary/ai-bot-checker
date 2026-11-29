@@ -380,6 +380,13 @@ td.r-hi{background:var(--ok-bg)} td.r-mid{background:var(--warn-bg)} td.r-lo{bac
 #rateTable td:first-child{min-width:240px}
 #cList tr.cur td{background:var(--accent-soft)}
 
+/* ---------------------------------------------------------------- reviews */
+.stars{color:#d97706;letter-spacing:1px;font-size:13px}
+#rvCards{margin-top:4px}
+.themes h3{font-size:13.5px;margin:12px 0 6px;color:var(--ink-2)}
+.themes ul{margin:0;padding-left:18px;font-size:14px}
+.themes li{margin:3px 0}
+
 /* ---------------------------------------------------------------- report options */
 .secpick label{display:flex;gap:10px;align-items:flex-start;padding:9px 0;border-bottom:1px solid var(--line-soft);font-size:14px;cursor:pointer}
 .secpick label:last-child{border-bottom:0}
