@@ -17,7 +17,9 @@
     <nav aria-label="Agency" class="nav-agency">
       <span class="navlabel">Agency</span>
       <a href="#/projects" data-page="projects"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg><span>Clients</span></a>
+      <a href="#/prospects" data-page="prospects"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1"/></svg><span>Prospects</span></a>
       <a href="#/monitor" data-page="monitor"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg><span>Monitoring</span></a>
+      <a href="#/costs" data-page="costs"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="12" y1="1" x2="12" y2="23"/><path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/></svg><span>Costs</span></a>
     </nav>
     <div class="clientcard" id="clientCard">
       <span class="navlabel">Client</span>
@@ -29,6 +31,7 @@
       <a href="#/tasks" data-page="tasks"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg><span>Tasks</span></a>
       <a href="#/traffic" data-page="traffic"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 17l6-6 4 4 8-8"/><path d="M15 7h6v6"/></svg><span>AI traffic</span></a>
       <a href="#/reviews" data-page="reviews"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2l3.1 6.3 6.9 1-5 4.9 1.2 6.8L12 17.8 5.8 21l1.2-6.8-5-4.9 6.9-1z"/></svg><span>Reviews</span></a>
+      <a href="#/accuracy" data-page="accuracy"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="M9 12l2 2 4-4"/></svg><span>AI accuracy</span></a>
       <a href="#/content" data-page="content"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg><span>Content</span></a>
       <a href="#/reports" data-page="reports"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><rect x="8" y="2" width="8" height="4" rx="1" ry="1"/></svg><span>Reports</span></a>
     </nav>
@@ -267,6 +270,70 @@
             <div><div class="subhead" style="margin-top:0">Top searches</div><div class="tablewrap"><table id="trQueries"></table></div></div>
           </div>
         </section>
+      </div>
+    </div>
+
+    <div class="page hidden" id="page-prospects">
+      <header class="pagehead">
+        <h1>Prospects</h1>
+        <p class="lede">Run a quick AI visibility snapshot for a potential client and send them a one-page PDF: how often AI names them, who it recommends instead and the fixes you would make. When they sign, turn the prospect into a client with one click.</p>
+      </header>
+      <section class="panel">
+        <h2>New audit</h2>
+        <div class="row url-row" style="margin-top:10px"><input id="prUrl" type="text" placeholder="https://www.prospect.com/" aria-label="Prospect website">
+          <select id="prCount" style="width:auto" aria-label="Questions"><option value="10">10 questions</option><option value="20" selected>20 questions</option><option value="30">30 questions</option></select>
+          <button id="prRun">Run audit</button></div>
+        <p class="note" id="prNote"></p>
+      </section>
+      <section class="panel">
+        <h2>Audits</h2>
+        <div class="tablewrap" style="margin-top:8px"><table id="prTable"></table></div>
+      </section>
+    </div>
+
+    <div class="page hidden" id="page-costs">
+      <header class="pagehead">
+        <h1>Costs</h1>
+        <p class="lede">What OpenRouter and DataForSEO charged, by month, client and feature, from the cost each service reports with every request. Google Analytics, Search Console and PageSpeed are free.</p>
+      </header>
+      <div class="row" style="margin:0 0 14px"><label class="note" for="costMonth" style="margin:0">Month</label><select id="costMonth" style="width:auto"></select><span class="note" style="margin:0" id="costNote"></span></div>
+      <div class="portsum" id="costSum"></div>
+      <div class="grid2">
+        <section class="panel"><h2>By client</h2><div class="tablewrap"><table id="costClients"></table></div></section>
+        <section class="panel"><h2>By feature</h2><div class="tablewrap"><table id="costFeat"></table></div><div class="subhead">By day</div><div id="costDays"></div></section>
+      </div>
+      <section class="panel"><h2>Balances</h2><div class="row"><button class="ghost" id="costBalBtn">Check balances</button><span class="note" style="margin:0" id="costBal"></span></div></section>
+    </div>
+
+    <div class="page hidden" id="page-accuracy">
+      <header class="pagehead">
+        <h1>AI accuracy</h1>
+        <p class="lede">Check what AI assistants say about the client and catch wrong facts: prices, locations, owners, services and contact details. Wrong answers cost leads; correcting the sources AI reads fixes them over time.</p>
+      </header>
+      <div class="empty" id="accEmpty">Choose a client in the sidebar to check what AI says about them. <a class="links" href="#/projects">Go to clients</a></div>
+      <div id="accMain" class="hidden">
+        <div class="grid2">
+          <section class="panel">
+            <h2>Fact sheet</h2>
+            <p class="hint">The facts answers are checked against, one per line as “Label: value”. Only include facts you are sure of.</p>
+            <textarea id="accFacts" rows="12" style="font-size:13.5px"></textarea>
+            <div class="row" style="margin-top:10px"><button class="ghost" id="accDraft">Draft from website</button><button class="ghost" id="accSaveFacts">Save</button><span class="note" style="margin:0" id="accFactsNote"></span></div>
+          </section>
+          <section class="panel">
+            <h2>Questions to ask</h2>
+            <p class="hint">Questions about the business itself, one per line (up to 10). Each is asked to every AI engine for this client.</p>
+            <textarea id="accQs" rows="8" style="font-size:13.5px"></textarea>
+            <p class="note" id="accEngines"></p>
+            <div class="row"><button id="accRun">Run accuracy check</button><span class="note" style="margin:0" id="accNote"></span></div>
+          </section>
+        </div>
+        <div class="scorecards" id="accCards" style="margin-top:6px"></div>
+        <section class="panel" id="accWrongPanel"><h2>What AI gets wrong</h2><div id="accWrong"></div></section>
+        <div class="grid2">
+          <section class="panel"><h2>By engine</h2><div class="tablewrap"><table id="accEng"></table></div></section>
+          <section class="panel"><h2>History</h2><div class="tablewrap"><table id="accHist"></table></div></section>
+        </div>
+        <section class="panel"><h2>Answers and claims</h2><div id="accAnswers"></div></section>
       </div>
     </div>
 
