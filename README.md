@@ -14,7 +14,8 @@ The sidebar is organized the way the work is usually done: pick a client, check 
 
 | Page | What it does |
 |---|---|
-| **Dashboard** | One screen per client: AI visibility, a GEO score (page readiness 50%, AI crawler access 40%, llms.txt 10%), site health from the latest scan and mobile page speed from Google PageSpeed, with open tasks, the visibility trend and share of voice. |
+| **Clients** | The agency's portfolio: every client's AI visibility and change, AI visits, review score, open and high-priority tasks and monitoring status, sortable by what needs attention. Opens on start. |
+| **Overview** | One screen per client: AI visibility, a GEO score (page readiness 50%, AI crawler access 40%, llms.txt 10%), site health from the latest scan and mobile page speed from Google PageSpeed, with open tasks, the visibility trend and share of voice. |
 | **Content** | Briefs and drafts for the questions competitors win, optimization plans for existing pages, and briefs for better pages than the ones AI cites. Items move from Brief to Draft, Approved and Published; FAQ structured data is generated from the draft, and drafts can be sent to WordPress as unpublished posts (per-client application password, stored on the server only). |
 | **Reviews** | Google and Trustpilot ratings and recent reviews, web mentions with sentiment (news, blogs, forums) and what customers praise and complain about, through DataForSEO. Adds a review score to the dashboard and review tasks to the board. |
 | **AI traffic** | Visits from ChatGPT, Perplexity, Gemini, Copilot, Claude and other assistants from GA4 (with change, share of all visits, engagement against organic search, key events, revenue, daily trend and landing pages), plus Search Console clicks, top searches and question-style searches. Uses one connected Google account. |
