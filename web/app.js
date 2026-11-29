@@ -10,7 +10,7 @@ const QUESTIONS = {
   company: "What does this company do, and what concrete facts (sizes, counts, values, locations) does the page state?",
   missing: "Is any information on this page missing, contradictory, or shown as a placeholder (for example 0 values)? List it."
 };
-const PAGES = {dashboard: 'Overview', tasks: 'Tasks', content: 'Content', reviews: 'Reviews', traffic: 'AI traffic', projects: 'Clients', reports: 'Reports', monitor: 'Monitoring', bots: 'Bot view', jsgap: 'JavaScript gap', scan: 'Site scan', schema: 'Structured data', ready: 'AI readiness', access: 'AI access', logs: 'Crawler visits', llms: 'llms.txt', compare: 'Competitors', ai: 'AI test', cite: 'AI citations', settings: 'Settings'};
+const PAGES = {dashboard: 'Overview', tasks: 'Tasks', content: 'Content', reviews: 'Reviews', traffic: 'AI traffic', accuracy: 'AI accuracy', costs: 'Costs', prospects: 'Prospects', projects: 'Clients', reports: 'Reports', monitor: 'Monitoring', bots: 'Bot view', jsgap: 'JavaScript gap', scan: 'Site scan', schema: 'Structured data', ready: 'AI readiness', access: 'AI access', logs: 'Crawler visits', llms: 'llms.txt', compare: 'Competitors', ai: 'AI test', cite: 'AI citations', settings: 'Settings'};
 let LAST = null;
 let SETTINGS = {key_source: 'none', key_hint: '', models: [], storage_ok: false, auth: false};
 
@@ -33,9 +33,12 @@ function route(){
   const p = currentPage();
   Object.keys(PAGES).forEach(k => $('#page-' + k).classList.toggle('hidden', k !== p));
   $$('.nav nav a[data-page]').forEach(a => a.dataset.page === p ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current'));
-  $('#checkbar').classList.toggle('hidden', ['dashboard', 'tasks', 'content', 'reviews', 'traffic', 'settings', 'scan', 'access', 'llms', 'cite', 'projects', 'logs', 'ready', 'jsgap', 'compare', 'reports', 'monitor'].includes(p));
+  $('#checkbar').classList.toggle('hidden', ['dashboard', 'tasks', 'content', 'reviews', 'traffic', 'accuracy', 'costs', 'prospects', 'settings', 'scan', 'access', 'llms', 'cite', 'projects', 'logs', 'ready', 'jsgap', 'compare', 'reports', 'monitor'].includes(p));
   openNavGroupFor(p);
-  $('#ctx').classList.toggle('hidden', ['projects', 'monitor', 'settings'].includes(p));
+  $('#ctx').classList.toggle('hidden', ['projects', 'monitor', 'settings', 'costs', 'prospects'].includes(p));
+  if (p === 'prospects') renderProspects();
+  if (p === 'costs') renderCosts();
+  if (p === 'accuracy') renderAccuracy();
   if (p === 'projects') renderPortfolio();
   const head = $('#page-' + p + ' .pagehead');
   if (head && head.nextElementSibling !== $('#checkbar')) head.after($('#checkbar'));
@@ -1063,7 +1066,7 @@ async function openLatestFor(id){
     if (p.latest.cite && p.latest.cite.id && !CITE) pollCite(p.latest.cite.id);
   }catch(e){}
 }
-$('#projectSel').onchange = () => { applyProject(activeProject(), true); if (currentPage() === 'dashboard') renderDashboard(); if (currentPage() === 'tasks') renderTasks(); if (currentPage() === 'reviews') renderReviews(); if (currentPage() === 'traffic') renderTraffic(); if (currentPage() === 'content'){ CEDIT = null; $('#cEditor').classList.add('hidden'); renderContent(); } };
+$('#projectSel').onchange = () => { applyProject(activeProject(), true); if (currentPage() === 'dashboard') renderDashboard(); if (currentPage() === 'tasks') renderTasks(); if (currentPage() === 'reviews') renderReviews(); if (currentPage() === 'traffic') renderTraffic(); if (currentPage() === 'accuracy') renderAccuracy(); if (currentPage() === 'content'){ CEDIT = null; $('#cEditor').classList.add('hidden'); renderContent(); } };
 
 function renderProjects(){
   if (PORTFOLIO) drawPortfolio();
@@ -2976,6 +2979,150 @@ function drawPortfolio(){
 }
 $('#portSort').onchange = drawPortfolio;
 setupNavGroups();
+
+/* ---------------------------------------------------------------- costs */
+const money = v => { const n = Number(v || 0); return '$' + (n === 0 ? '0' : n < 1 ? n.toFixed(3) : n < 100 ? n.toFixed(2) : n.toFixed(0)); };
+async function renderCosts(){
+  const sel = $('#costMonth');
+  let d;
+  try{ d = await api('/api/costs' + (sel.value ? '?month=' + encodeURIComponent(sel.value) : '')); }catch(e){ $('#costNote').textContent = 'Could not load costs.'; return; }
+  sel.innerHTML = d.months.map(m => `<option value="${esc(m)}" ${m === d.month ? 'selected' : ''}>${esc(m)}</option>`).join('');
+  const ps = (big, small) => `<div class="ps"><b>${big}</b><span>${small}</span></div>`;
+  $('#costSum').innerHTML = ps(money(d.total), 'total this month') + ps(money(d.by_provider.OpenRouter), 'OpenRouter') + ps(money(d.by_provider.DataForSEO), 'DataForSEO') + ps(d.calls.toLocaleString(), 'paid requests');
+  $('#costNote').textContent = d.calls ? '' : 'No paid requests recorded this month yet. Costs are recorded from now on.';
+  $('#costClients').innerHTML = d.by_client.length ? `<thead><tr><th>Client</th><th>OpenRouter</th><th>DataForSEO</th><th>Total</th></tr></thead><tbody>${
+    d.by_client.map(c => `<tr><td>${esc(c.name)}<span class="sub">${plural(c.calls, 'request')}</span></td><td class="num">${money(c.OpenRouter)}</td><td class="num">${money(c.DataForSEO)}</td><td class="num"><strong>${money(c.total)}</strong></td></tr>`).join('')}</tbody>`
+    : '<tbody><tr><td class="note">Nothing yet.</td></tr></tbody>';
+  $('#costFeat').innerHTML = d.by_feature.length ? `<thead><tr><th>Feature</th><th>Cost</th></tr></thead><tbody>${d.by_feature.map(f => `<tr><td>${esc(f.name)}</td><td class="num">${money(f.cost)}</td></tr>`).join('')}</tbody>`
+    : '<tbody><tr><td class="note">Nothing yet.</td></tr></tbody>';
+  const max = Math.max(0.0001, ...d.by_day.map(x => x.cost));
+  $('#costDays').innerHTML = d.by_day.length ? `<div class="daybars">${d.by_day.map(x => `<div class="day" title="Day ${esc(x.day)}: ${money(x.cost)}"><span class="real" style="height:${Math.max(2, Math.round(100 * x.cost / max))}%"></span></div>`).join('')}</div>
+    <div class="daylabels"><span>Day ${esc(d.by_day[0].day)}</span><span>Day ${esc(d.by_day[d.by_day.length - 1].day)}</span></div>` : '<div class="note" style="margin:0">No spend yet.</div>';
+}
+$('#costMonth').onchange = renderCosts;
+$('#costBalBtn').onclick = async () => {
+  $('#costBal').textContent = 'Checking…';
+  try{
+    const b = await api('/api/costs/balances');
+    const part = (n, x) => x ? `${n}: ${x.error ? esc(x.error) : '<strong>' + money(x.balance) + '</strong> left'}` : `${n}: not connected`;
+    $('#costBal').innerHTML = part('OpenRouter', b.OpenRouter) + ' · ' + part('DataForSEO', b.DataForSEO);
+  }catch(e){ $('#costBal').textContent = 'Could not check balances.'; }
+};
+
+/* ---------------------------------------------------------------- AI accuracy */
+let ACC = null, accTimer = null, ACC_PID = '';
+async function renderAccuracy(){
+  const p = activeProject();
+  $('#accEmpty').classList.toggle('hidden', !!p); $('#accMain').classList.toggle('hidden', !p);
+  if (!p) return;
+  try{ ACC = await api('/api/accuracy?project=' + encodeURIComponent(p.id)); }catch(e){ $('#accNote').textContent = 'Could not load.'; return; }
+  if (ACC.error && !ACC.facts && !ACC.runs){ $('#accNote').textContent = ACC.error; return; }
+  if (ACC_PID !== p.id){
+    $('#accFacts').value = ACC.facts || ACC.suggested || ''; $('#accQs').value = (ACC.questions || []).join('\n'); ACC_PID = p.id;
+    $('#accFactsNote').textContent = ACC.facts ? '' : 'Starting point from the client profile. Add or correct facts, or draft them from the website.';
+  }
+  $('#accEngines').textContent = `Engines: ${(ACC.engines || []).map(engineLabel).join(', ') || 'none'} (from the client's setup). About ${(ACC.questions || []).length * (ACC.engines || []).length} answers.`;
+  $('#accRun').disabled = ACC.running;
+  $('#accNote').textContent = ACC.running ? `Asking and checking… ${ACC.done} of ${ACC.total} answers` : (ACC.error || '');
+  const run = (ACC.runs || [])[0];
+  const s = run && run.summary;
+  $('#accCards').innerHTML = !s ? '' : `<div class="scard">${dialSvg(s.accuracy, 90, 70)}<div><div class="sl">Accuracy</div><div class="ss">${s.correct} correct and ${s.wrong} wrong claims, ${esc(run.at.slice(0, 16))}</div></div></div>`
+    + numCard('Wrong facts', String((s.wrong_list || []).length), 'different things AI gets wrong')
+    + numCard('Unverified claims', String(s.unverified), 'not covered by the fact sheet; add facts to check them')
+    + numCard('Not recognised', String(s.unrecognised), `of ${s.answers} answers did not know the business`);
+  $('#accWrongPanel').classList.toggle('hidden', !s);
+  if (s) $('#accWrong').innerHTML = (s.wrong_list || []).length ? s.wrong_list.map(w => `<div class="wrongitem"><div class="w1">${esc(w.topic ? w.topic.charAt(0).toUpperCase() + w.topic.slice(1) : 'Claim')}: “${esc(w.claim)}”</div>
+      ${w.correct ? `<div class="w2"><span class="chip ok">Correct</span> ${esc(w.correct)}</div>` : ''}
+      <div class="w3">Said by ${esc(w.engines.map(engineLabel).join(', '))}${w.count > 1 ? ` (${w.count} times)` : ''}. <strong>Where to fix:</strong> ${esc(w.fix)}</div></div>`).join('')
+      + '<p class="note">These are on the <a class="links" style="margin:0" href="#/tasks">Tasks</a> board and close themselves when AI gets them right.</p>'
+    : '<div class="note" style="margin:0">Nothing wrong found against the fact sheet. Nice.</div>';
+  $('#accEng').innerHTML = s ? `<thead><tr><th>Engine</th><th>Accuracy</th><th>Correct</th><th>Wrong</th><th>Unverified</th><th>Not recognised</th></tr></thead><tbody>${
+    Object.entries(s.by_engine).map(([e, x]) => `<tr><td>${esc(engineLabel(e))}</td><td class="num">${x.accuracy === null ? '–' : x.accuracy + '%'}</td><td class="num">${x.correct}</td><td class="num">${x.wrong}</td><td class="num">${x.unverified}</td><td class="num">${x.unrecognised}${x.errors ? ` <span class="note" style="margin:0">(${x.errors} failed)</span>` : ''}</td></tr>`).join('')}</tbody>`
+    : '<tbody><tr><td class="note">Run a check to see results.</td></tr></tbody>';
+  $('#accHist').innerHTML = (ACC.runs || []).length ? `<thead><tr><th>Checked</th><th>Accuracy</th><th>Wrong</th><th>Answers</th></tr></thead><tbody>${
+    ACC.runs.map(r => `<tr><td class="num">${esc(r.at.slice(0, 16))}</td><td class="num">${r.summary.accuracy ?? '–'}${r.summary.accuracy !== null && r.summary.accuracy !== undefined ? '%' : ''}</td><td class="num">${r.summary.wrong}</td><td class="num">${r.summary.answers}</td></tr>`).join('')}</tbody>`
+    : '<tbody><tr><td class="note">No checks yet.</td></tr></tbody>';
+  const vchip = v => `<span class="chip ${v === 'correct' ? 'ok' : v === 'wrong' ? 'bad' : 'na'}">${v}</span>`;
+  $('#accAnswers').innerHTML = run ? run.results.map(r => `<details class="acc-ans"><summary>${esc(engineLabel(r.engine))}: ${esc(r.question)}
+      ${r.error ? '<span class="chip warn">' + esc(r.error) + '</span>' : r.recognised === false ? '<span class="chip warn">Did not know the business</span>' : `<span class="note" style="margin:0"> · ${(r.claims || []).filter(c => c.verdict === 'wrong').length} wrong</span>`}</summary>
+      ${r.answer ? `<div class="ans">${esc(r.answer)}</div>` : ''}
+      ${(r.claims || []).map(c => `<div class="claim">${vchip(c.verdict)}<div>${esc(c.claim)}${c.verdict === 'wrong' && c.correct ? `<span class="fix">Correct: ${esc(c.correct)}</span>` : ''}</div></div>`).join('')}</details>`).join('')
+    : '<div class="note" style="margin:0">Run a check to see each answer and its claims.</div>';
+  clearTimeout(accTimer);
+  if (ACC.running) accTimer = setTimeout(() => { if (currentPage() === 'accuracy') renderAccuracy(); }, 4000);
+}
+const accQuestions = () => $('#accQs').value.split('\n').map(x => x.trim()).filter(Boolean);
+$('#accSaveFacts').onclick = async () => {
+  const p = activeProject(); if (!p) return;
+  const r = await post('/api/accuracy/save', {project_id: p.id, facts: $('#accFacts').value, questions: accQuestions()});
+  $('#accFactsNote').textContent = r.error || 'Saved.';
+};
+$('#accDraft').onclick = async () => {
+  const p = activeProject(); if (!p) return;
+  if ($('#accFacts').value.trim() && !confirm('Replace the fact sheet with a draft from the website?')) return;
+  $('#accDraft').disabled = true; $('#accFactsNote').textContent = 'Reading the website…';
+  try{
+    const r = await post('/api/accuracy/draft', {project_id: p.id});
+    if (r.error){ $('#accFactsNote').textContent = r.error; return; }
+    $('#accFacts').value = r.facts; $('#accFactsNote').textContent = 'Drafted from the website. Check each line, then save.';
+  }catch(e){ $('#accFactsNote').textContent = 'Could not draft: ' + e.message; }
+  finally{ $('#accDraft').disabled = false; }
+};
+$('#accRun').onclick = async () => {
+  const p = activeProject(); if (!p) return;
+  const r = await post('/api/accuracy/start', {project_id: p.id, facts: $('#accFacts').value, questions: accQuestions()});
+  if (r.error){ $('#accNote').textContent = r.error; return; }
+  renderAccuracy();
+};
+
+/* ---------------------------------------------------------------- prospects */
+let PROS = null, prTimer = null;
+async function renderProspects(){
+  try{ PROS = await api('/api/prospects'); }catch(e){ $('#prNote').textContent = 'Could not load prospects.'; return; }
+  const n = Number($('#prCount').value), eng = PROS.engines || [];
+  $('#prNote').textContent = eng.length ? `Asks ${n} buyer questions on ${eng.map(engineLabel).join(', ')}: ${n * eng.length} answers${PROS.dfs ? `, roughly $${(n * eng.length * 0.006).toFixed(2)} with position finding` : ''}. Takes about 5 to 15 minutes.` : 'Add AI models in Settings first.';
+  const rows = PROS.prospects || [];
+  $('#prTable').innerHTML = rows.length ? `<thead><tr><th>Prospect</th><th>Audited</th><th>Result</th><th></th></tr></thead><tbody>${rows.map(x => {
+    const s = x.summary || {};
+    const res = x.running || x.status === 'running' ? `<span class="chip na">${esc(x.step || 'Working')}…</span>`
+      : x.status === 'failed' ? `<span class="chip bad">Failed</span><span class="sub">${esc(x.error || '')}</span>`
+      : `<strong>Named on ${s.named_q ?? '–'} of ${s.questions ?? '–'}</strong>${(s.rivals || [])[0] ? `<span class="sub">${esc(s.rivals[0].name)}: ${s.rivals[0].q}</span>` : ''}`;
+    const acts = x.status === 'done' ? `<a class="links" style="margin:0" href="/r/${esc(x.report_id)}" target="_blank" rel="noopener">Open snapshot</a>
+        <a class="links" style="margin:0 0 0 10px" href="/r/${esc(x.report_id)}.pdf">PDF</a>
+        ${x.client_id ? '<span class="chip ok" style="margin-left:10px">Client</span>' : `<button class="ghost" style="min-height:32px;padding:4px 10px;margin-left:10px" data-prconv="${esc(x.id)}">Make client</button>`}` : '';
+    return `<tr><td><strong>${esc(x.name)}</strong><span class="sub">${esc(hostOf(x.site) || x.site)}</span></td><td class="num">${esc((x.created_at || '').slice(0, 16))}</td>
+      <td>${res}</td><td class="acts" style="white-space:nowrap">${acts}${x.running ? '' : `<a class="links" style="margin:0 0 0 10px" data-prdel="${esc(x.id)}">Delete</a>`}</td></tr>`;
+  }).join('')}</tbody>` : '<tbody><tr><td class="note">No audits yet.</td></tr></tbody>';
+  $$('[data-prconv]').forEach(b => b.onclick = async () => {
+    b.disabled = true;
+    const r = await post('/api/prospects/convert', {id: b.dataset.prconv});
+    if (r.error){ b.disabled = false; $('#prNote').textContent = r.error; return; }
+    await loadProjects();
+    const p = PROJECTS.find(x => x.id === r.id);
+    if (p) applyProject(p, true);
+    location.hash = '#/dashboard';
+  });
+  $$('[data-prdel]').forEach(a => a.onclick = async () => {
+    if (!confirm('Delete this audit and its snapshot?')) return;
+    const r = await post('/api/prospects/delete', {id: a.dataset.prdel});
+    if (r.error){ $('#prNote').textContent = r.error; return; }
+    renderProspects();
+  });
+  clearTimeout(prTimer);
+  if (rows.some(x => x.running || x.status === 'running')) prTimer = setTimeout(() => { if (currentPage() === 'prospects') renderProspects(); }, 4000);
+}
+$('#prCount').onchange = renderProspects;
+$('#prRun').onclick = async () => {
+  const url = $('#prUrl').value.trim();
+  if (!url){ $('#prNote').textContent = 'Enter the prospect’s website.'; return; }
+  $('#prRun').disabled = true;
+  try{
+    const r = await post('/api/prospects/start', {url, count: Number($('#prCount').value)});
+    if (r.error){ $('#prNote').textContent = r.error; return; }
+    $('#prUrl').value = ''; renderProspects();
+  }catch(e){ $('#prNote').textContent = 'Could not start: ' + e.message; }
+  finally{ $('#prRun').disabled = false; }
+};
 
 /* ---------------------------------------------------------------- start */
 async function init(){
