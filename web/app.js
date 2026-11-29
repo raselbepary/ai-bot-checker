@@ -10,7 +10,7 @@ const QUESTIONS = {
   company: "What does this company do, and what concrete facts (sizes, counts, values, locations) does the page state?",
   missing: "Is any information on this page missing, contradictory, or shown as a placeholder (for example 0 values)? List it."
 };
-const PAGES = {dashboard: 'Dashboard', tasks: 'Tasks', content: 'Content', reviews: 'Reviews', traffic: 'AI traffic', projects: 'Projects', reports: 'Reports', monitor: 'Monitoring', bots: 'Bot view', jsgap: 'JavaScript gap', scan: 'Site scan', schema: 'Structured data', ready: 'AI readiness', access: 'AI access', logs: 'Crawler visits', llms: 'llms.txt', compare: 'Competitors', ai: 'AI test', cite: 'AI citations', settings: 'Settings'};
+const PAGES = {dashboard: 'Overview', tasks: 'Tasks', content: 'Content', reviews: 'Reviews', traffic: 'AI traffic', projects: 'Clients', reports: 'Reports', monitor: 'Monitoring', bots: 'Bot view', jsgap: 'JavaScript gap', scan: 'Site scan', schema: 'Structured data', ready: 'AI readiness', access: 'AI access', logs: 'Crawler visits', llms: 'llms.txt', compare: 'Competitors', ai: 'AI test', cite: 'AI citations', settings: 'Settings'};
 let LAST = null;
 let SETTINGS = {key_source: 'none', key_hint: '', models: [], storage_ok: false, auth: false};
 
@@ -34,6 +34,9 @@ function route(){
   Object.keys(PAGES).forEach(k => $('#page-' + k).classList.toggle('hidden', k !== p));
   $$('.nav nav a[data-page]').forEach(a => a.dataset.page === p ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current'));
   $('#checkbar').classList.toggle('hidden', ['dashboard', 'tasks', 'content', 'reviews', 'traffic', 'settings', 'scan', 'access', 'llms', 'cite', 'projects', 'logs', 'ready', 'jsgap', 'compare', 'reports', 'monitor'].includes(p));
+  openNavGroupFor(p);
+  $('#ctx').classList.toggle('hidden', ['projects', 'monitor', 'settings'].includes(p));
+  if (p === 'projects') renderPortfolio();
   const head = $('#page-' + p + ' .pagehead');
   if (head && head.nextElementSibling !== $('#checkbar')) head.after($('#checkbar'));
   if (p === 'reports') renderReportsPage();
@@ -944,7 +947,7 @@ async function loadProjects(){
     PROJ_STORAGE = d.storage_ok !== false;
   }catch(e){ PROJECTS = []; }
   const active = load('abvc_project') || '';
-  $('#projectSel').innerHTML = '<option value="">No project</option>' + PROJECTS.map(p => `<option value="${esc(p.id)}">${esc(p.name)}</option>`).join('');
+  $('#projectSel').innerHTML = '<option value="">Choose a client</option>' + PROJECTS.map(p => `<option value="${esc(p.id)}">${esc(p.name)}</option>`).join('');
   $('#projectSel').value = PROJECTS.some(p => p.id === active) ? active : '';
   $('#projNew').disabled = !PROJ_STORAGE;
   if (!PROJ_STORAGE) $('#projStatus').textContent = 'Projects need writable storage on the server.';
@@ -960,11 +963,12 @@ async function loadProjects(){
 function activeProject(){ return PROJECTS.find(p => p.id === $('#projectSel').value) || null; }
 function initialOf(name){ return (String(name || '').trim()[0] || '?').toUpperCase(); }
 function renderCtx(){
+  renderClientCard();
   const el = $('#ctx'); if (!el) return;
   const p = activeProject();
   el.innerHTML = p
     ? `<span class="avatar" aria-hidden="true">${esc(initialOf(p.name))}</span><span>Working on <strong>${esc(p.name)}</strong></span><span class="ctx-site">${esc(hostOf(p.site) || p.site)}</span><a class="links" href="#/projects">Change</a>`
-    : `<span>No client selected.</span><a class="links" href="#/projects">Choose a project</a>`;
+    : `<span>No client selected.</span><a class="links" href="#/projects">Choose a client</a>`;
   if (location.hash === '#/reports') renderReportsPage();
   if (location.hash === '#/monitor') renderMonitorPage();
 }
@@ -1062,6 +1066,8 @@ async function openLatestFor(id){
 $('#projectSel').onchange = () => { applyProject(activeProject(), true); if (currentPage() === 'dashboard') renderDashboard(); if (currentPage() === 'tasks') renderTasks(); if (currentPage() === 'reviews') renderReviews(); if (currentPage() === 'traffic') renderTraffic(); if (currentPage() === 'content'){ CEDIT = null; $('#cEditor').classList.add('hidden'); renderContent(); } };
 
 function renderProjects(){
+  if (PORTFOLIO) drawPortfolio();
+  if (currentPage() === 'projects') renderPortfolio();
   const box = $('#projList');
   if (!PROJECTS.length){
     box.innerHTML = '<div class="empty">No projects yet. Create one for each client, and every page will fill in for them automatically.</div>';
@@ -1753,16 +1759,33 @@ async function renderMonitorPage(){
   $('#monSmtp').innerHTML = smtp.ready
     ? `Alerts are sent from ${esc(smtp.from)} through ${esc(smtp.host)}.`
     : '<span class="chip warn">Email is not set up</span> Add your mail server in <a class="links" href="#/settings">Settings</a> so alerts can be sent.';
-  $('#monAll').innerHTML = MON.projects.length ? `<thead><tr><th>Client</th><th>Schedule</th><th>Last check</th><th>Next check</th><th>Last result</th></tr></thead><tbody>${
+  const activeId = $('#projectSel').value;
+  $('#monAll').innerHTML = MON.projects.length ? `<thead><tr><th>Client</th><th>Schedule</th><th>Checks</th><th>Last check</th><th>Next check</th><th>Last result</th><th></th></tr></thead><tbody>${
     MON.projects.map(p => {
       const m = p.monitor;
       const res = p.running ? `<span class="chip na">${esc(p.running)}…</span>`
         : !m.last_summary ? '–' : `<span class="chip ${/problem/.test(m.last_summary) ? 'bad' : m.last_summary === 'First check' ? 'na' : 'ok'}">${esc(m.last_summary)}</span>`;
-      return `<tr><td><strong>${esc(p.name)}</strong><span class="sub">${esc(p.site)}</span></td>
+      const checks = ['Access, homepage'].concat(m.scan ? ['site scan'] : [], m.cite ? ['AI answers'] : [], m.dashboard !== false ? ['scores and tasks'] : [],
+        m.traffic !== false ? ['AI traffic'] : [], m.reviews ? ['reviews'] : []).join(', ');
+      return `<tr class="${p.id === activeId ? 'cur' : ''}"><td><strong>${esc(p.name)}</strong><span class="sub">${esc(hostOf(p.site) || p.site)}</span></td>
         <td>${m.enabled ? (m.frequency === 'daily' ? 'Every day' : 'Every week') : '<span class="note" style="margin:0">Off</span>'}</td>
+        <td class="monchecks">${m.enabled ? esc(checks) : '–'}</td>
         <td class="num">${esc(m.last_run ? m.last_run.slice(0, 16) : '–')}</td>
-        <td class="num">${m.enabled ? esc(fmtWhen(m.next_run)) : '–'}</td><td>${res}</td></tr>`;
-    }).join('')}</tbody>` : '<tbody><tr><td class="note">No client projects yet.</td></tr></tbody>';
+        <td class="num">${m.enabled ? esc(fmtWhen(m.next_run)) : '–'}</td><td>${res}</td>
+        <td class="acts" style="white-space:nowrap"><button class="ghost" style="min-height:32px;padding:4px 10px" data-monrun="${esc(p.id)}" ${p.running ? 'disabled' : ''}>Run now</button>
+          <a class="links" style="margin:0 0 0 8px" data-monset="${esc(p.id)}">Settings</a></td></tr>`;
+    }).join('')}</tbody>` : '<tbody><tr><td class="note">No clients yet.</td></tr></tbody>';
+  $$('[data-monset]').forEach(a => a.onclick = () => {
+    const pr = PROJECTS.find(x => x.id === a.dataset.monset);
+    if (pr && pr.id !== $('#projectSel').value) applyProject(pr, true);
+    renderMonitorPage().then(() => $('#monMain').scrollIntoView({block: 'start', behavior: 'smooth'}));
+  });
+  $$('[data-monrun]').forEach(b => b.onclick = async () => {
+    b.disabled = true;
+    const r = await post('/api/monitor/run', {project_id: b.dataset.monrun});
+    if (r.error){ b.disabled = false; alert(r.error); return; }
+    setTimeout(renderMonitorPage, 800);
+  });
   const p = activeProject();
   $('#monEmpty').classList.toggle('hidden', !!p);
   $('#monMain').classList.toggle('hidden', !p);
@@ -2879,6 +2902,80 @@ $('#gDisconnect').onclick = async () => {
   if (!confirm('Disconnect the Google account? AI traffic data will stop refreshing until you connect again.')) return;
   const s = await post('/api/google/disconnect', {}); GPROPS = null; applySettings(s);
 };
+
+/* ---------------------------------------------------------------- agency navigation and portfolio */
+let PORTFOLIO = null;
+function renderClientCard(){
+  const p = activeProject();
+  $('#ccAvatar').textContent = p ? initialOf(p.name) : '?';
+  $('#ccSite').textContent = p ? (hostOf(p.site) || p.site) : 'Choose a client';
+  $('#wsNav').classList.toggle('noclient', !p);
+}
+const NAV_OPEN_KEY = 'abvc_navgroups';
+function setupNavGroups(){
+  const mobile = window.matchMedia('(max-width:860px)');
+  const saved = (load(NAV_OPEN_KEY) || '').split(',').filter(Boolean);
+  $$('details.navgroup').forEach(d => {
+    d.open = mobile.matches || saved.includes(d.dataset.group);
+    d.addEventListener('toggle', () => {
+      if (mobile.matches) return;
+      store(NAV_OPEN_KEY, $$('details.navgroup').filter(x => x.open).map(x => x.dataset.group).join(','));
+    });
+  });
+  mobile.addEventListener('change', () => { if (mobile.matches) $$('details.navgroup').forEach(d => { d.open = true; }); });
+}
+function openNavGroupFor(page){
+  const a = document.querySelector(`.nav a[data-page="${page}"]`);
+  const g = a && a.closest('details.navgroup');
+  if (g && !g.open) g.open = true;
+}
+async function renderPortfolio(){
+  try{ PORTFOLIO = await api('/api/portfolio'); }catch(e){ return; }
+  drawPortfolio();
+}
+function drawPortfolio(){
+  const rows = (PORTFOLIO && PORTFOLIO.clients) || [];
+  const active = $('#projectSel').value;
+  const alerts = rows.filter(r => r.alert).length, high = rows.reduce((a, r) => a + (r.high || 0), 0);
+  const visits = rows.reduce((a, r) => a + (r.ai_visits || 0), 0), withVisits = rows.filter(r => r.ai_visits !== null && r.ai_visits !== undefined).length;
+  const ps = (big, small) => `<div class="ps"><b>${big}</b><span>${small}</span></div>`;
+  $('#portSum').innerHTML = rows.length ? ps(rows.length, rows.length === 1 ? 'client' : 'clients') + ps(alerts, alerts === 1 ? 'client with a new problem' : 'clients with new problems')
+    + ps(high, 'open high-priority tasks') + ps(withVisits ? visits.toLocaleString() : '–', withVisits ? `AI visits across ${plural(withVisits, 'client')}` : 'AI visits (connect Google Analytics)') : '';
+  const sort = $('#portSort').value;
+  const num = v => v === null || v === undefined ? -1 : v;
+  const sorted = rows.slice().sort((a, b) => sort === 'name' ? a.name.localeCompare(b.name)
+    : sort === 'visibility' ? num(b.visibility) - num(a.visibility)
+    : sort === 'visits' ? num(b.ai_visits) - num(a.ai_visits)
+    : (b.alert - a.alert) || (b.high - a.high) || (num(a.visibility) - num(b.visibility)) || a.name.localeCompare(b.name));
+  const change = (v, unit) => v === null || v === undefined || v === 0 ? '' : `<span class="chg ${v > 0 ? 'up' : v < 0 ? 'down' : ''}">${v > 0 ? '+' : ''}${v}${unit}</span>`;
+  const mon = r => {
+    const m = r.monitor || {};
+    if (r.running) return `<span class="chip na">${esc(r.running)}…</span>`;
+    if (!m.enabled) return '<span class="note" style="margin:0">Off</span>';
+    if (!m.last_summary) return `<span class="chip na">Scheduled</span><span class="sub">${esc(fmtWhen(m.next_run))}</span>`;
+    return `<span class="chip ${r.alert ? 'bad' : m.last_summary === 'First check' ? 'na' : 'ok'}">${esc(m.last_summary)}</span><span class="sub">${esc((m.last_run || '').slice(0, 10))}</span>`;
+  };
+  $('#portTable').innerHTML = rows.length ? `<thead><tr><th>Client</th><th>AI visibility</th><th>AI visits</th><th>Reviews</th><th>Open tasks</th><th>Monitoring</th><th></th></tr></thead><tbody>${
+    sorted.map(r => `<tr data-open="${esc(r.id)}" class="${r.id === active ? 'cur' : ''}">
+      <td class="client"><div class="cl"><span class="avatar" aria-hidden="true">${esc(initialOf(r.name))}</span><div><strong>${esc(r.name)}</strong><span class="sub">${esc(hostOf(r.site) || r.site)}</span></div></div></td>
+      <td>${r.visibility === null || r.visibility === undefined ? '<span class="note" style="margin:0">No test yet</span>'
+        : `<span class="big">${r.visibility}</span> ${change(r.visibility_change, '')}<span class="sub">named on ${r.named_q ?? '–'} of ${r.questions ?? '–'}, ${esc(r.tested_at)}</span>`}</td>
+      <td>${r.ai_visits === null || r.ai_visits === undefined ? '<span class="note" style="margin:0">Not linked</span>' : `<span class="big">${r.ai_visits.toLocaleString()}</span> ${change(r.ai_change, '%')}`}</td>
+      <td>${r.reviews === null || r.reviews === undefined ? '<span class="note" style="margin:0">–</span>' : `<span class="big">${r.reviews}</span>`}</td>
+      <td>${r.open ? `<span class="big">${r.open}</span>${r.high ? ` <span class="chip bad">${r.high} high</span>` : ''}` : '<span class="note" style="margin:0">None</span>'}</td>
+      <td>${mon(r)}</td>
+      <td class="acts"><a class="links" style="margin:0" data-edit="${esc(r.id)}">Edit</a></td></tr>`).join('')}</tbody>`
+    : '<tbody><tr><td class="note">No clients yet. Click “New client” to add the first one.</td></tr></tbody>';
+  $$('#portTable [data-open]').forEach(tr => tr.onclick = e => {
+    if (e.target.closest('[data-edit]')) return;
+    const p = PROJECTS.find(x => x.id === tr.dataset.open);
+    if (p && p.id !== $('#projectSel').value) applyProject(p, true);
+    location.hash = '#/dashboard';
+  });
+  $$('#portTable [data-edit]').forEach(a => a.onclick = () => openProjectForm(PROJECTS.find(p => p.id === a.dataset.edit)));
+}
+$('#portSort').onchange = drawPortfolio;
+setupNavGroups();
 
 /* ---------------------------------------------------------------- start */
 async function init(){
