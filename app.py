@@ -4216,8 +4216,9 @@ def _merge_tasks(pid, findings, ok_sources, snapshot):
             if (t.get("auto") and t.get("key") not in seen and t.get("source") in ok_sources
                     and t["status"] in ("pending", "in_progress", "in_review")):
                 t.update(status="completed", auto_closed=True, note="No longer detected at the last check.", updated_at=now)
-        data["snapshot"] = snapshot
-        data["refreshed_at"] = now
+        if snapshot is not None:
+            data["snapshot"] = snapshot
+            data["refreshed_at"] = now
         _save_tasks(pid, data)
 
 
@@ -4323,6 +4324,7 @@ def dash_state(pid):
     counts = {s: sum(1 for t in data["tasks"] if t["status"] == s) for s in TASK_STATUSES}
     return {"snapshot": data.get("snapshot") or {}, "refreshed_at": data.get("refreshed_at", ""), "running": bool(job.get("running")),
             "error": job.get("error", ""), "visibility": vis, "trend": trend, "sov": sov, "counts": counts,
+            "reviews": (load_reviews(pid).get("latest") or {}).get("summary"),
             "open_by_cat": {c: sum(1 for t in open_tasks if t.get("category") == c) for c in TASK_CATS},
             "top": sorted(open_tasks, key=lambda t: (TASK_PRIOS.index(t.get("priority", "medium")), t.get("created_at", "")))[:6]}, 200
 
@@ -4851,6 +4853,417 @@ def prompt_rates(domain, runs):
     out.sort(key=lambda x: -(x["named_tests"] / max(1, x["tests"])))
     return {"runs": len(tests), "engines": engines, "rows": out, "from": (tests[-1].get("started_at") or "")[:10],
             "to": (tests[0].get("started_at") or "")[:10]}
+
+
+# ---------------------------------------------------------------- review tracking
+_REV_LOCK = threading.Lock()
+REV_JOBS = {}
+try:
+    REV_POLL = max(0.2, float(os.environ.get("REVIEWS_POLL") or 15))
+except ValueError:
+    REV_POLL = 15.0
+
+
+def _rev_file(pid):
+    return os.path.join(DATA_DIR, "reviews", pid + ".json")
+
+
+def load_reviews(pid):
+    if not PID_RE.match(pid or ""):
+        return {"settings": {}, "latest": None, "history": []}
+    try:
+        with open(_rev_file(pid), encoding="utf-8") as f:
+            d = json.load(f)
+        d.setdefault("settings", {})
+        d.setdefault("history", [])
+        d.setdefault("latest", None)
+        return d
+    except Exception:
+        return {"settings": {}, "latest": None, "history": []}
+
+
+def _save_reviews(pid, d):
+    os.makedirs(os.path.dirname(_rev_file(pid)), exist_ok=True)
+    tmp = _rev_file(pid) + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(d, f)
+    os.replace(tmp, _rev_file(pid))
+
+
+def _review_defaults(proj):
+    b = proj.get("brand_book") or {}
+    name = b.get("brand_name") or (proj.get("brands") or [proj.get("name")])[0]
+    city = (b.get("city") or (proj.get("location") or "").split(",")[0]).strip()
+    return {"google": f"{name} {city}".strip(), "trustpilot": _bare_host(proj["site"]), "web": True, "brand": name}
+
+
+def _google_target(s):
+    s = (s or "").strip()
+    m = re.search(r"(?:cid=|^cid:\s*)(\d{6,25})", s)
+    if m:
+        return {"cid": m.group(1)}
+    m = re.search(r"(ChIJ[\w-]{10,})", s)
+    if m:
+        return {"place_id": m.group(1)}
+    return {"keyword": s[:200]} if s else {}
+
+
+def _dfs_post_task(path, task):
+    body, err = _dfs_request(path, [task], timeout=60)
+    if err:
+        return None, err
+    t = (body.get("tasks") or [{}])[0] or {}
+    if t.get("status_code") not in (20000, 20100):
+        return None, f"DataForSEO: {t.get('status_message') or t.get('status_code')}"
+    return t.get("id"), None
+
+
+def _dfs_wait_task(get_path, tid, timeout=480):
+    t0 = time.time()
+    while time.time() - t0 < timeout:
+        body, err = _dfs_request(f"{get_path}/{tid}", None, timeout=60)
+        if err:
+            return None, err
+        t = (body.get("tasks") or [{}])[0] or {}
+        sc = t.get("status_code")
+        if sc == 20000:
+            return (t.get("result") or [{}])[0] or {}, None
+        if sc == 40102:
+            return {}, None
+        if sc in (20100, 40601, 40602):
+            time.sleep(REV_POLL)
+            continue
+        return None, f"DataForSEO: {t.get('status_message') or sc}"
+    return None, "DataForSEO took too long to collect the reviews. Try again later."
+
+
+def _parse_reviews(res, source):
+    if not res:
+        return {"rating": None, "count": 0, "title": "", "items": []}
+    rating = res.get("rating") or {}
+    items = []
+    for it in res.get("items") or []:
+        if not isinstance(it, dict):
+            continue
+        rv = (it.get("rating") or {}).get("value")
+        text = it.get("review_text") or it.get("original_review_text") or it.get("review_title") or ""
+        items.append({"source": source, "rating": rv, "text": str(text)[:1200],
+                      "date": str(it.get("timestamp") or it.get("time_ago") or "")[:19],
+                      "author": str(it.get("profile_name") or (it.get("user_profile") or {}).get("name") or "")[:80],
+                      "replied": bool(it.get("owner_answer") or it.get("responses")), "url": str(it.get("review_url") or "")[:300]})
+    return {"rating": rating.get("value"), "count": res.get("reviews_count") or rating.get("votes_count") or len(items),
+            "title": str(res.get("title") or res.get("domain") or "")[:160], "items": items}
+
+
+def _web_mentions(brand):
+    body, err = _dfs_request("/v3/content_analysis/summary/live", [{"keyword": f'"{brand}"', "internal_list_limit": 8}], timeout=90)
+    if err:
+        return {"error": err}
+    t = (body.get("tasks") or [{}])[0] or {}
+    if t.get("status_code") != 20000:
+        return {"error": f"DataForSEO: {t.get('status_message') or 'request failed'}"}
+    res = (t.get("result") or [{}])[0] or {}
+    ct, pt = res.get("connotation_types") or {}, res.get("page_types") or {}
+    return {"total": int(res.get("total_count") or 0), "positive": int(ct.get("positive") or 0), "negative": int(ct.get("negative") or 0),
+            "neutral": int(ct.get("neutral") or 0), "forums": int(pt.get("message-boards") or 0), "news": int(pt.get("news") or 0),
+            "top_domains": [{"domain": d.get("domain"), "count": d.get("count")} for d in res.get("top_domains") or [] if isinstance(d, dict)][:8]}
+
+
+def _review_themes(items):
+    key = openrouter_key(None)
+    texts = "\n".join(f"- ({i.get('rating')}/5) {i['text'][:400]}" for i in items if i.get("text"))[:12000]
+    if not key or not texts:
+        return None
+    system = "You summarise customer reviews for a marketing agency. Reply with JSON only."
+    user = (f"Reviews:\n{texts}\n\nSummarise what customers praise and what they complain about (up to 5 short points each, most frequent "
+            "first, in plain words), and suggest up to 4 practical actions that would improve these reviews, which AI assistants read when "
+            'recommending businesses. Return only JSON: {"praise": ["..."], "complaints": ["..."], "actions": ["..."]}')
+    txt, err = or_chat(key, helper_model(), system, user, temperature=0.2, timeout=120)
+    j = extract_json(txt) if not err else None
+    if not isinstance(j, dict):
+        return None
+    return {k: [_clean_str(x, 200) for x in (j.get(k) or []) if isinstance(x, str)][:5] for k in ("praise", "complaints", "actions")}
+
+
+def _review_findings(latest):
+    out = []
+    g, tp, web = latest.get("google") or {}, latest.get("trustpilot") or {}, latest.get("web") or {}
+    if g.get("rating") is not None and g["rating"] < 4.2:
+        out.append(_task("reviews:google-rating", "reviews", f"Raise the Google rating (now {g['rating']})",
+                         "AI assistants favour well-rated businesses when they recommend local providers.",
+                         "Fix the issues behind recent low ratings, then ask happy customers for reviews.", "reviews", "high"))
+    if g and g.get("rating") is not None and (g.get("count") or 0) < 20:
+        out.append(_task("reviews:google-count", "reviews", f"Get more Google reviews ({g.get('count') or 0} so far)",
+                         "A small number of reviews makes the rating less convincing to customers and AI tools.",
+                         "Send a short review request with a direct link after each finished job.", "reviews", "medium"))
+    unreplied = [i for i in g.get("items") or [] if (i.get("rating") or 5) <= 3 and not i.get("replied")]
+    if unreplied:
+        out.append(_task("reviews:unreplied", "reviews", f"Reply to {plural_py(len(unreplied), 'negative Google review')}",
+                         "Unanswered complaints are read by customers and AI tools; a calm, helpful reply shows the business cares.",
+                         "Reply to each one publicly within a few days and offer to resolve the issue.", "reviews", "medium"))
+    if latest.get("trustpilot_checked") and not tp.get("rating"):
+        out.append(_task("reviews:trustpilot", "reviews", "Claim or grow the Trustpilot profile",
+                         "No Trustpilot reviews were found. AI assistants often cite review platforms when comparing businesses.",
+                         "Claim the free Trustpilot profile and invite recent customers to review.", "reviews", "low"))
+    if web.get("total", 0) >= 10 and web.get("negative", 0) > 0.3 * max(1, web.get("positive", 0) + web.get("negative", 0) + web.get("neutral", 0)):
+        out.append(_task("reviews:web-negative", "reviews", "Address negative mentions around the web",
+                         f"{web['negative']} of {web['total']} web mentions read as negative.",
+                         "Find the main sources (see Reviews), correct inaccuracies and respond where appropriate.", "reviews", "medium"))
+    comp = ((latest.get("themes") or {}).get("complaints") or [])[:1]
+    if comp:
+        out.append(_task("reviews:complaint", "reviews", f"Fix the most common complaint: {comp[0]}",
+                         "It comes up repeatedly in recent reviews.", "Address it in the service, then mention the improvement in replies.",
+                         "reviews", "medium"))
+    return out
+
+
+def _reviews_run(proj, settings):
+    pid = proj["id"]
+    job = REV_JOBS[pid]
+    try:
+        c = dfs_config()
+        country = (proj.get("country") or c["location"] or "United States").split(",")[-1].strip()
+        lang = proj.get("language") or c["language"] or "en"
+        out = {"at": time.strftime("%Y-%m-%d %H:%M:%S"), "errors": [], "settings": settings}
+        gid = tid = None
+        gt = _google_target(settings.get("google"))
+        if gt:
+            gid, err = _dfs_post_task("/v3/business_data/google/reviews/task_post",
+                                      dict(gt, location_name=country, language_code=lang, depth=40, sort_by="newest"))
+            if err:
+                out["errors"].append(f"Google: {err}")
+        if settings.get("trustpilot"):
+            tid, err = _dfs_post_task("/v3/business_data/trustpilot/reviews/task_post",
+                                      {"domain": settings["trustpilot"], "depth": 40, "sort_by": "recency"})
+            if err:
+                out["errors"].append(f"Trustpilot: {err}")
+        if settings.get("web"):
+            out["web"] = _web_mentions(settings.get("brand") or proj["name"])
+            if out["web"].get("error"):
+                out["errors"].append("Web mentions: " + out["web"]["error"])
+                out["web"] = None
+        if gid:
+            job["step"] = "Collecting Google reviews"
+            res, err = _dfs_wait_task("/v3/business_data/google/reviews/task_get", gid)
+            if err:
+                out["errors"].append(f"Google: {err}")
+            else:
+                out["google"] = _parse_reviews(res, "Google")
+        if tid:
+            job["step"] = "Collecting Trustpilot reviews"
+            res, err = _dfs_wait_task("/v3/business_data/trustpilot/reviews/task_get", tid)
+            if err:
+                out["errors"].append(f"Trustpilot: {err}")
+            else:
+                out["trustpilot"] = _parse_reviews(res, "Trustpilot")
+                out["trustpilot_checked"] = True
+        items = (out.get("google") or {}).get("items", []) + (out.get("trustpilot") or {}).get("items", [])
+        job["step"] = "Summarising what customers say"
+        out["themes"] = _review_themes(items[:80])
+        rated = [(s["rating"], s.get("count") or 0) for s in (out.get("google"), out.get("trustpilot")) if s and s.get("rating")]
+        score = None
+        if rated:
+            avg = sum(r for r, _n in rated) / len(rated)
+            score = max(0, round(avg / 5 * 100 - (10 if sum(n for _r, n in rated) < 20 else 0)))
+        stars = [i["rating"] for i in items if i.get("rating") is not None]
+        web = out.get("web") or {}
+        out["summary"] = {"score": score, "google_rating": (out.get("google") or {}).get("rating"), "google_count": (out.get("google") or {}).get("count"),
+                          "tp_rating": (out.get("trustpilot") or {}).get("rating"), "tp_count": (out.get("trustpilot") or {}).get("count"),
+                          "positive": sum(1 for r in stars if r >= 4), "neutral": sum(1 for r in stars if r == 3), "negative": sum(1 for r in stars if r <= 2),
+                          "web_total": web.get("total"), "web_negative": web.get("negative")}
+        with _REV_LOCK:
+            d = load_reviews(pid)
+            d["latest"] = out
+            d["history"] = ([{"at": out["at"], **out["summary"]}] + d["history"])[:24]
+            _save_reviews(pid, d)
+        if out.get("google") or out.get("trustpilot") or out.get("web"):
+            _merge_tasks(pid, _review_findings(out), {"reviews"}, None)
+    except Exception as e:
+        job["error"] = f"Review check failed: {type(e).__name__}: {e}"[:300]
+    finally:
+        job["running"] = False
+
+
+def start_reviews(p):
+    pid = str(p.get("project_id", ""))
+    proj = next((x for x in load_projects() if x.get("id") == pid), None)
+    if not proj:
+        return {"error": "Choose a client project first."}, 400
+    if not dfs_public()["ready"]:
+        return {"error": "Review tracking needs a DataForSEO login. Add it in Settings."}, 400
+    if (REV_JOBS.get(pid) or {}).get("running"):
+        return {"ok": True, "running": True}, 200
+    dflt = _review_defaults(proj)
+    settings = {"google": _clean_str(p.get("google"), 300), "trustpilot": _clean_domain(str(p.get("trustpilot") or "")),
+                "web": bool(p.get("web", True)), "brand": _clean_str(p.get("brand"), 100) or dflt["brand"]}
+    if not (settings["google"] or settings["trustpilot"] or settings["web"]):
+        return {"error": "Choose at least one source."}, 400
+    with _REV_LOCK:
+        d = load_reviews(pid)
+        d["settings"] = settings
+        _save_reviews(pid, d)
+    REV_JOBS[pid] = {"running": True, "error": "", "step": "Starting", "started": time.time()}
+    threading.Thread(target=_reviews_run, args=(proj, settings), daemon=True).start()
+    return {"ok": True, "running": True}, 200
+
+
+def reviews_state(pid):
+    proj = next((x for x in load_projects() if x.get("id") == pid), None)
+    if not proj:
+        return {"error": "Choose a client project first."}, 400
+    d = load_reviews(pid)
+    job = REV_JOBS.get(pid) or {}
+    return {"settings": d.get("settings") or _review_defaults(proj), "latest": d.get("latest"), "history": d.get("history") or [],
+            "running": bool(job.get("running")), "step": job.get("step", ""), "error": job.get("error", "")}, 200
+
+
+# ---------------------------------------------------------------- MCP connection (read access for AI assistants)
+MCP_VERSIONS = ("2025-06-18", "2025-03-26", "2024-11-05")
+
+
+def mcp_token():
+    return load_settings().get("mcp_token") or ""
+
+
+def _find_client(name):
+    items = load_projects()
+    n = str(name or "").strip().lower()
+    if not n:
+        return None
+    for p in items:
+        if p["id"] == n or p["name"].lower() == n:
+            return p
+    for p in items:
+        if n in p["name"].lower() or n in _bare_host(p["site"]):
+            return p
+    return None
+
+
+_CLIENT_ARG = {"client": {"type": "string", "description": "Client name, website or id (see list_clients)"}}
+MCP_TOOLS = [
+    {"name": "list_clients", "description": "List the agency's client projects with their websites.", "inputSchema": {"type": "object", "properties": {}}},
+    {"name": "get_dashboard", "description": "A client's scores (AI visibility, GEO score, site health, page speed, reviews), open task counts and top tasks.",
+     "inputSchema": {"type": "object", "properties": _CLIENT_ARG, "required": ["client"]}},
+    {"name": "get_visibility", "description": "Latest AI answer test for a client: questions named on, top-3 placements, results per engine, who AI names instead, and the questions competitors win.",
+     "inputSchema": {"type": "object", "properties": _CLIENT_ARG, "required": ["client"]}},
+    {"name": "get_prompt_rates", "description": "How often each prompt named the client across recent tests, per engine.",
+     "inputSchema": {"type": "object", "properties": dict(_CLIENT_ARG, runs={"type": "integer", "description": "How many recent tests (default 8)"}), "required": ["client"]}},
+    {"name": "get_tasks", "description": "A client's GEO tasks, optionally filtered by status (pending, in_progress, in_review, completed).",
+     "inputSchema": {"type": "object", "properties": dict(_CLIENT_ARG, status={"type": "string"}), "required": ["client"]}},
+    {"name": "update_task_status", "description": "Move one of a client's tasks to another status.",
+     "inputSchema": {"type": "object", "properties": dict(_CLIENT_ARG, task_id={"type": "string"},
+                                                          status={"type": "string", "enum": list(TASK_STATUSES)}), "required": ["client", "task_id", "status"]}},
+    {"name": "get_reviews", "description": "A client's latest review check: ratings, counts, sentiment, what customers praise and complain about.",
+     "inputSchema": {"type": "object", "properties": _CLIENT_ARG, "required": ["client"]}},
+    {"name": "get_content", "description": "A client's content pieces (briefs and drafts) with their status.",
+     "inputSchema": {"type": "object", "properties": _CLIENT_ARG, "required": ["client"]}},
+]
+
+
+def mcp_call(name, args):
+    if name == "list_clients":
+        return [{"id": p["id"], "name": p["name"], "site": p["site"]} for p in load_projects()]
+    p = _find_client(args.get("client"))
+    if not p:
+        raise ValueError("No client matches that name. Call list_clients to see the clients.")
+    if name == "get_dashboard":
+        body, _c = dash_state(p["id"])
+        snap = body.get("snapshot") or {}
+        return {"client": p["name"], "refreshed_at": body.get("refreshed_at"), "visibility": body.get("visibility"),
+                "geo_score": snap.get("geo"), "site_health": (snap.get("health") or {}).get("score"),
+                "page_speed": (snap.get("speed") or {}).get("score"), "reviews": (load_reviews(p["id"]).get("latest") or {}).get("summary"),
+                "task_counts": body.get("counts"), "top_open_tasks": [{"id": t["id"], "title": t["title"], "priority": t["priority"], "status": t["status"]} for t in body.get("top") or []]}
+    if name == "get_visibility":
+        cite = _latest_cite_for(p)
+        if not cite:
+            return {"client": p["name"], "note": "No AI answer test yet."}
+        s = cite.get("summary") or cite_summary(cite)
+        ok = [r for r in cite.get("results") or [] if not r.get("error") and not r.get("no_answer") and r.get("brand")]
+        engines = {}
+        for r in ok:
+            e = engines.setdefault(DFS_ENGINES.get(r["model"], r["model"]), {"answers": 0, "named": 0})
+            e["answers"] += 1
+            e["named"] += 1 if r["brand"].get("mentioned") else 0
+        rc = _rival_counts(cite)
+        return {"client": p["name"], "tested_at": cite.get("started_at"), "questions": s.get("questions"), "named_on_questions": s.get("named_q"),
+                "top3_questions": s.get("top3_q"), "visibility_score": s.get("score"), "by_engine": engines,
+                "who_ai_names_instead": sorted(({"name": v["name"], "questions": v["q"]} for v in rc["rivals"].values()), key=lambda x: -x["questions"])[:10],
+                "questions_competitors_win": _gap_questions(p, cite)[:25]}
+    if name == "get_prompt_rates":
+        return prompt_rates(_bare_host(p["site"]), args.get("runs") or 8)
+    if name == "get_tasks":
+        st = args.get("status")
+        return [{"id": t["id"], "title": t["title"], "priority": t["priority"], "status": t["status"], "category": t.get("category"),
+                 "why": t.get("why"), "action": t.get("action")} for t in load_tasks(p["id"])["tasks"] if not st or t["status"] == st][:100]
+    if name == "update_task_status":
+        body, code = update_task({"project_id": p["id"], "id": args.get("task_id"), "status": args.get("status")})
+        if code != 200:
+            raise ValueError(body.get("error") or "Could not update the task.")
+        return {"ok": True}
+    if name == "get_reviews":
+        latest = load_reviews(p["id"]).get("latest")
+        if not latest:
+            return {"client": p["name"], "note": "No review check yet."}
+        return {"client": p["name"], "checked_at": latest.get("at"), "summary": latest.get("summary"), "themes": latest.get("themes"),
+                "web_mentions": latest.get("web"), "errors": latest.get("errors")}
+    if name == "get_content":
+        return [{"id": c["id"], "title": c["title"], "kind": c["kind"], "status": c["status"], "updated_at": c.get("updated_at"),
+                 "wordpress": c.get("wp_edit")} for c in _load_content(p["id"])]
+    raise ValueError(f"Unknown tool: {name}")
+
+
+def handle_mcp(msg):
+    if not isinstance(msg, dict):
+        return {"jsonrpc": "2.0", "id": None, "error": {"code": -32600, "message": "Invalid request"}}
+    mid, method = msg.get("id"), msg.get("method")
+    if mid is None:
+        return None
+    if method == "initialize":
+        want = (msg.get("params") or {}).get("protocolVersion")
+        return {"jsonrpc": "2.0", "id": mid, "result": {"protocolVersion": want if want in MCP_VERSIONS else MCP_VERSIONS[0],
+                "capabilities": {"tools": {"listChanged": False}}, "serverInfo": {"name": "clay-visibility-studio", "version": "1.0"},
+                "instructions": "AI visibility data for the agency's clients: scores, AI answer tests, competitor gaps, tasks, reviews and content."}}
+    if method == "ping":
+        return {"jsonrpc": "2.0", "id": mid, "result": {}}
+    if method == "tools/list":
+        return {"jsonrpc": "2.0", "id": mid, "result": {"tools": MCP_TOOLS}}
+    if method == "tools/call":
+        params = msg.get("params") or {}
+        try:
+            data = mcp_call(str(params.get("name") or ""), params.get("arguments") or {})
+            text, is_err = json.dumps(data, ensure_ascii=False, default=str)[:100000], False
+        except Exception as e:
+            text, is_err = str(e)[:500], True
+        return {"jsonrpc": "2.0", "id": mid, "result": {"content": [{"type": "text", "text": text}], "isError": is_err}}
+    return {"jsonrpc": "2.0", "id": mid, "error": {"code": -32601, "message": f"Method not found: {method}"}}
+
+
+def mcp_http(handler, token):
+    tok = mcp_token()
+    if not tok or not hmac.compare_digest(str(token), tok):
+        return handler._json({"error": "Not found"}, 404)
+    try:
+        length = int(handler.headers.get("Content-Length", 0))
+        if length > MAX_BODY:
+            return handler._json({"error": "Request too large"}, 413)
+        msg = json.loads(handler.rfile.read(length) or b"{}")
+    except Exception:
+        return handler._json({"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "Parse error"}}, 400)
+    if isinstance(msg, list):
+        resp = [r for r in (handle_mcp(m) for m in msg) if r is not None]
+    else:
+        resp = handle_mcp(msg)
+    if resp is None or resp == []:
+        return handler._send(202, "", "text/plain; charset=utf-8")
+    return handler._json(resp)
+
+
+def set_mcp(action):
+    if action == "create":
+        save_settings({"mcp_token": secrets.token_urlsafe(24)})
+    elif action == "off":
+        save_settings({"mcp_token": None})
+    return settings_public(), 200
 
 
 # ---------------------------------------------------------------- AI citations
@@ -5651,7 +6064,7 @@ def settings_public():
             "storage_ok": storage_writable(), "auth": bool(APP_PASSWORD),
             "agency_name": s.get("agency_name", ""), "agency_contact": s.get("agency_contact", ""),
             "smtp": smtp_public(), "scan_max": SCAN_MAX_PAGES, "cite_max": CITE_MAX_QUESTIONS,
-            "dataforseo": dfs_public(), "helper_model": s.get("helper_model", ""), "psi_key_set": bool(psi_key()),
+            "dataforseo": dfs_public(), "helper_model": s.get("helper_model", ""), "psi_key_set": bool(psi_key()), "mcp_token": mcp_token(),
             "logo": {"light": bool(brand_logo("light")[0]), "dark": bool(brand_logo("dark")[0]), "v": s.get("brand_v", 0)}}
 
 
@@ -5869,6 +6282,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, data, "application/pdf", hdrs)
             with open(src, encoding="utf-8") as f:
                 return self._send(200, f.read(), "text/html; charset=utf-8", hdrs)
+        if path.startswith("/mcp/"):
+            return self._json({"error": "This MCP endpoint accepts POST requests (Streamable HTTP)."}, 405)
         if path in ("/brand/logo-light", "/brand/logo-dark"):
             data, mime = brand_logo(path.rsplit("-", 1)[1])
             if not data:
@@ -5928,6 +6343,10 @@ class Handler(BaseHTTPRequestHandler):
             self._json(job if job else {"error": "Test not found. It may have been removed."}, 200 if job else 404)
         elif path == "/api/cite/list":
             self._json(list_cites())
+        elif path == "/api/reviews":
+            q = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
+            body, code = reviews_state((q.get("project") or [""])[0])
+            self._json(body, code)
         elif path == "/api/content":
             q = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
             body, code = content_state((q.get("project") or [""])[0])
@@ -5970,6 +6389,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         path = urllib.parse.urlsplit(self.path).path
+        if path.startswith("/mcp/"):
+            return mcp_http(self, path[5:])
         if path.startswith("/api/brand/logo/"):
             if not self._authorized():
                 return self._deny()
@@ -6037,6 +6458,12 @@ class Handler(BaseHTTPRequestHandler):
                                             payload.get("text", ""), payload.get("question", ""),
                                             "fetch" if payload.get("mode") == "fetch" else "text",
                                             str(payload.get("engine", "openrouter"))))
+            if path == "/api/reviews/check":
+                body, code = start_reviews(payload)
+                return self._json(body, code)
+            if path == "/api/mcp/token":
+                body, code = set_mcp(str(payload.get("action", "")))
+                return self._json(body, code)
             if path == "/api/content/brief":
                 body, code = content_brief(payload)
                 return self._json(body, code)
