@@ -53,6 +53,20 @@ import urllib.request
 import urllib.robotparser
 import webbrowser
 from concurrent.futures import ThreadPoolExecutor, as_completed
+import contextvars
+
+_COST_CTX = contextvars.ContextVar("cost_ctx", default=None)
+
+
+class _CtxExecutor(ThreadPoolExecutor):
+    """Thread pool that carries the cost context (client and feature) into its worker threads."""
+
+    def submit(self, fn, /, *args, **kwargs):
+        ctx = contextvars.copy_context()
+        return super().submit(ctx.run, fn, *args, **kwargs)
+
+
+ThreadPoolExecutor = _CtxExecutor
 from html import unescape as html_unescape
 from html.parser import HTMLParser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -3758,6 +3772,7 @@ def _dfs_request(path, payload=None, timeout=120):
         return None, f"Could not reach DataForSEO: {type(e).__name__}: {e}"[:300]
     if body.get("status_code") != 20000:
         return None, f"DataForSEO: {body.get('status_message') or 'request failed'}"[:300]
+    log_cost("DataForSEO", body.get("cost"), path.split("/v3/")[-1])
     return body, None
 
 
@@ -5239,6 +5254,7 @@ def _review_findings(latest):
 
 def _reviews_run(proj, settings):
     pid = proj["id"]
+    _COST_CTX.set({"feature": "Reviews", "site": _bare_host(proj["site"]), "pid": pid})
     job = REV_JOBS[pid]
     try:
         c = dfs_config()
@@ -5849,6 +5865,665 @@ def portfolio():
     return {"clients": rows, "now": time.time()}
 
 
+# ---------------------------------------------------------------- cost tracker
+_COST_LOCK = threading.Lock()
+COST_FEATURES = [("/api/onboard/", "Client setup"), ("/api/content/", "Content"), ("/api/market", "Market view"),
+                 ("/api/cite/ideas", "Question ideas"), ("/api/cite/outreach", "Outreach drafts"), ("/api/accuracy/", "Accuracy checks"),
+                 ("/api/prospects", "Prospect audits"), ("/api/ask", "AI test"), ("/api/ready", "Page rewrites"), ("/api/llms", "llms.txt drafts")]
+
+
+def _cost_site(v):
+    v = str(v or "").strip()
+    if not v:
+        return ""
+    return _bare_host(v) if "://" in v else _clean_domain(v)
+
+
+def set_cost_ctx(path, payload):
+    feature = next((f for pre, f in COST_FEATURES if path.startswith(pre)), "Other")
+    site = ""
+    pid = str((payload or {}).get("project_id") or "")
+    proj = next((x for x in load_projects() if x.get("id") == pid), None) if pid else None
+    if proj:
+        site = proj["site"]
+    site = site or (payload or {}).get("site") or (payload or {}).get("domain") or (payload or {}).get("url") or ""
+    try:
+        _COST_CTX.set({"feature": feature, "site": _cost_site(site), "pid": proj["id"] if proj else ""})
+    except Exception:
+        pass
+
+
+def log_cost(provider, cost, detail=""):
+    try:
+        cost = float(cost or 0)
+    except (TypeError, ValueError):
+        return
+    if cost <= 0:
+        return
+    ctx = _COST_CTX.get() or {}
+    rec = {"t": int(time.time()), "p": provider, "f": ctx.get("feature") or "Other", "s": ctx.get("site") or "", "pr": ctx.get("pid") or "", "c": round(cost, 6),
+           "d": str(detail or "")[:80]}
+    try:
+        d = os.path.join(DATA_DIR, "costs")
+        with _COST_LOCK:
+            os.makedirs(d, exist_ok=True)
+            with open(os.path.join(d, time.strftime("%Y-%m") + ".jsonl"), "a", encoding="utf-8") as f:
+                f.write(json.dumps(rec) + "\n")
+    except Exception:
+        pass
+
+
+def cost_report(month):
+    month = month if re.match(r"^\d{4}-\d{2}$", month or "") else time.strftime("%Y-%m")
+    d = os.path.join(DATA_DIR, "costs")
+    months = sorted((f[:-6] for f in os.listdir(d) if f.endswith(".jsonl")), reverse=True) if os.path.isdir(d) else []
+    if time.strftime("%Y-%m") not in months:
+        months.insert(0, time.strftime("%Y-%m"))
+    recs = []
+    try:
+        with open(os.path.join(d, month + ".jsonl"), encoding="utf-8") as f:
+            for line in f:
+                try:
+                    recs.append(json.loads(line))
+                except ValueError:
+                    pass
+    except OSError:
+        pass
+    projs = load_projects()
+    by_pid = {p["id"]: p["name"] for p in projs}
+    names = {_bare_host(p["site"]): p["name"] for p in projs}
+    names.update({_bare_host(x.get("site", "")): "Prospect: " + (x.get("name") or _bare_host(x.get("site", ""))) for x in _prospect_list() if _bare_host(x.get("site", "")) not in names})
+    prov, feat, cli, day = {}, {}, {}, {}
+    for r in recs:
+        c, p = r.get("c", 0), r.get("p", "Other")
+        prov[p] = prov.get(p, 0) + c
+        feat[r.get("f", "Other")] = feat.get(r.get("f", "Other"), 0) + c
+        name = by_pid.get(r.get("pr")) or names.get(r.get("s"), r.get("s") or "Not linked to a client")
+        e = cli.setdefault(name, {"name": name, "OpenRouter": 0, "DataForSEO": 0, "total": 0, "calls": 0})
+        e[p] = e.get(p, 0) + c
+        e["total"] += c
+        e["calls"] += 1
+        dd = time.strftime("%d", time.localtime(r.get("t", 0)))
+        day[dd] = day.get(dd, 0) + c
+    rnd = lambda v: round(v, 4)
+    return {"month": month, "months": months, "total": rnd(sum(prov.values())), "calls": len(recs),
+            "by_provider": {k: rnd(v) for k, v in prov.items()},
+            "by_feature": [{"name": k, "cost": rnd(v)} for k, v in sorted(feat.items(), key=lambda x: -x[1])],
+            "by_client": sorted(({**e, "OpenRouter": rnd(e["OpenRouter"]), "DataForSEO": rnd(e["DataForSEO"]), "total": rnd(e["total"])} for e in cli.values()),
+                                key=lambda x: -x["total"]),
+            "by_day": [{"day": k, "cost": rnd(v)} for k, v in sorted(day.items())]}
+
+
+def cost_balances():
+    out = {}
+    key = openrouter_key(None)
+    if key:
+        try:
+            url = OPENROUTER_URL.replace("/chat/completions", "/credits")
+            req = urllib.request.Request(url, headers={"Authorization": f"Bearer {key}"})
+            j = json.loads(urllib.request.urlopen(req, timeout=30).read().decode())
+            dd = j.get("data") or {}
+            out["OpenRouter"] = {"balance": round(float(dd.get("total_credits", 0)) - float(dd.get("total_usage", 0)), 2)}
+        except Exception as e:
+            out["OpenRouter"] = {"error": f"Could not read the balance ({type(e).__name__})."}
+    if dfs_public()["ready"]:
+        body, err = _dfs_request("/v3/appendix/user_data", None, timeout=30)
+        if err:
+            out["DataForSEO"] = {"error": err}
+        else:
+            res = ((body.get("tasks") or [{}])[0].get("result") or [{}])[0] or {}
+            out["DataForSEO"] = {"balance": round(float((res.get("money") or {}).get("balance") or 0), 2)}
+    return out, 200
+
+
+# ---------------------------------------------------------------- AI accuracy check
+ACC_JOBS = {}
+_ACC_LOCK = threading.Lock()
+
+
+def _acc_file(pid):
+    return os.path.join(DATA_DIR, "accuracy", pid + ".json")
+
+
+def load_accuracy(pid):
+    if not PID_RE.match(pid or ""):
+        return {"facts": "", "questions": [], "runs": []}
+    try:
+        with open(_acc_file(pid), encoding="utf-8") as f:
+            d = json.load(f)
+        d.setdefault("facts", "")
+        d.setdefault("questions", [])
+        d.setdefault("runs", [])
+        return d
+    except Exception:
+        return {"facts": "", "questions": [], "runs": []}
+
+
+def _save_accuracy(pid, d):
+    os.makedirs(os.path.dirname(_acc_file(pid)), exist_ok=True)
+    tmp = _acc_file(pid) + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(d, f)
+    os.replace(tmp, _acc_file(pid))
+
+
+def _acc_name(proj):
+    return (proj.get("brand_book") or {}).get("brand_name") or (proj.get("brands") or [proj["name"]])[0]
+
+
+def _acc_default_questions(proj):
+    n = _acc_name(proj)
+    return [f"What is {n} and what does it do?", f"Where is {n} located, and which areas does it serve?",
+            f"Who owns or founded {n}, and when was it founded?", f"How much does {n} charge?",
+            f"What do customers say about {n}? Is it reputable?", f"How can I contact {n}?"]
+
+
+def _acc_suggested_facts(proj):
+    b = proj.get("brand_book") or {}
+    lines = [f"Business name: {_acc_name(proj)}", f"Website: {proj['site']}"]
+    for k, label in (("industry", "Industry"), ("short_description", "What it is"), ("key_features", "Services")):
+        if b.get(k):
+            lines.append(f"{label}: {b[k]}")
+    loc = ", ".join(x for x in (b.get("city"), b.get("country")) if x) or proj.get("location")
+    if loc:
+        lines.append(f"Location: {loc}")
+    return "\n".join(lines)
+
+
+def _acc_engines(proj):
+    dfs_ok = dfs_public()["ready"]
+    return [x for x in (proj.get("engines") or []) if dfs_ok or x not in DFS_ENGINES] or (load_settings().get("models") or [])[:3]
+
+
+def accuracy_state(pid):
+    proj = next((x for x in load_projects() if x.get("id") == pid), None)
+    if not proj:
+        return {"error": "Choose a client project first."}, 400
+    d = load_accuracy(pid)
+    job = ACC_JOBS.get(pid) or {}
+    return {"facts": d["facts"], "suggested": _acc_suggested_facts(proj), "questions": d["questions"] or _acc_default_questions(proj),
+            "engines": _acc_engines(proj), "runs": d["runs"][:10], "running": bool(job.get("running")), "done": job.get("done", 0),
+            "total": job.get("total", 0), "error": job.get("error", "")}, 200
+
+
+def accuracy_save(p):
+    pid = str(p.get("project_id", ""))
+    if not any(x.get("id") == pid for x in load_projects()):
+        return {"error": "Choose a client project first."}, 400
+    with _ACC_LOCK:
+        d = load_accuracy(pid)
+        if "facts" in p:
+            d["facts"] = str(p.get("facts") or "")[:6000]
+        if isinstance(p.get("questions"), list):
+            d["questions"] = [q for q in (_clean_str(x, 300) for x in p["questions"]) if q][:10]
+        _save_accuracy(pid, d)
+    return {"ok": True}, 200
+
+
+def accuracy_draft_facts(p):
+    key = openrouter_key(None)
+    if not key:
+        return {"error": "No OpenRouter API key. Save one in Settings first."}, 400
+    proj = next((x for x in load_projects() if x.get("id") == str(p.get("project_id", ""))), None)
+    if not proj:
+        return {"error": "Choose a client project first."}, 400
+    _t, _d, text = _page_excerpt(proj["site"], 6000)
+    parts = urllib.parse.urlsplit(proj["site"])
+    about = ""
+    for path in ("/about/", "/about-us/", "/contact/", "/contact-us/"):
+        _t2, _d2, x = _page_excerpt(f"{parts.scheme}://{parts.netloc}{path}", 3000)
+        if len(x) > 200:
+            about += f"\n[{path}]\n{x}"
+        if len(about) > 5000:
+            break
+    if not text and not about:
+        return {"error": "The website could not be read. Write the facts by hand."}, 400
+    system = "You extract verified facts about a business from its own website. Reply with plain text only."
+    user = (f"Business details:\n{_acc_suggested_facts(proj)}\n\nWebsite text:\n<<<\n{text}\n{about}\n>>>\n\nWrite a fact sheet with one fact per line as "
+            "'Label: value'. Use these labels where the text states them: Business name, Founded, Founders or owners, Headquarters, "
+            "Locations or service areas, Phone, Email, Opening hours, Main services, Prices, Certifications or awards, Notable clients or partners. "
+            "Only include facts stated in the text; leave out anything not stated. No other text.")
+    txt, err = or_chat(key, helper_model(), system, user, temperature=0.1, timeout=120)
+    if err:
+        return {"error": err}, 502
+    lines = [l.strip(" -*•\t") for l in (txt or "").splitlines() if ":" in l and len(l.strip()) > 3]
+    return {"facts": "\n".join(lines[:30])}, 200
+
+
+ACC_FIX = [(r"locat|address|area|city|office|headquart", "Update the Google Business Profile, the contact page and LocalBusiness structured data, and keep the address identical on directories."),
+           (r"phone|email|contact|hour|open", "Correct it on the Google Business Profile, the website's contact page and the main directories."),
+           (r"price|cost|fee|charge|rate", "Publish clear prices on a page AI can read, for example a pricing or FAQ page."),
+           (r"found|owner|ceo|history|year|establish", "State it on the About page and in Organization structured data, and update LinkedIn and Crunchbase."),
+           (r"service|product|offer|special", "Describe each service on its own page and in the site's structured data.")]
+
+
+def _acc_fix(text):
+    t = (text or "").lower()
+    return next((fix for rx, fix in ACC_FIX if re.search(rx, t)), "Publish the correct fact clearly on the website (About or FAQ page) and in structured data.")
+
+
+def _acc_eval(key, helper, facts, name, question, answer):
+    system = "You fact-check what AI assistants say about a business against its verified fact sheet. Reply with JSON only."
+    user = (f"Verified fact sheet for {name}:\n{facts}\n\nQuestion asked: {question}\nAI answer:\n<<<\n{answer[:6000]}\n>>>\n\n"
+            "List each factual claim the answer makes about this business (skip general advice and claims about other firms). For each claim: "
+            "'correct' if the fact sheet confirms it, 'wrong' if it contradicts the fact sheet, 'unverified' if the fact sheet does not cover it. "
+            "For wrong claims give the correct fact from the fact sheet. Also say whether the answer recognised the business at all. "
+            'Return only JSON: {"recognised": true, "claims": [{"claim": "...", "verdict": "correct|wrong|unverified", "correct": "...", "topic": "2-3 words"}]}')
+    txt, err = or_chat(key, helper, system, user, temperature=0.0, timeout=120)
+    j = extract_json(txt) if not err else None
+    if not isinstance(j, dict):
+        return None
+    claims = []
+    for c in j.get("claims") or []:
+        if isinstance(c, dict) and c.get("claim"):
+            v = str(c.get("verdict") or "").lower()
+            claims.append({"claim": _clean_str(c["claim"], 300), "verdict": v if v in ("correct", "wrong", "unverified") else "unverified",
+                           "correct": _clean_str(c.get("correct"), 300), "topic": _clean_str(c.get("topic"), 40)})
+    return {"recognised": j.get("recognised") is not False, "claims": claims[:20]}
+
+
+def _acc_run(proj, facts, questions, engines):
+    pid, host = proj["id"], _bare_host(proj["site"])
+    _COST_CTX.set({"feature": "Accuracy checks", "site": host, "pid": pid})
+    job = ACC_JOBS[pid]
+    try:
+        key, helper = openrouter_key(None), helper_model()
+        loc = [x.strip() for x in (proj.get("location") or "").split(",")]
+        location = {"city": loc[0], "region": loc[1] if len(loc) > 1 else "", "country": loc[2] if len(loc) > 2 else ""} if loc[0] else None
+        name = _acc_name(proj)
+
+        def one(task):
+            q, e = task
+            if e in DFS_ENGINES:
+                r = ask_dfs(e, q, proj.get("country") or None, proj.get("language") or None)
+            else:
+                r = ask_search(key, e, q, "auto", location)
+            out = {"question": q, "engine": e, "answer": (r.get("answer") or "")[:5000], "error": r.get("error") or ("" if not r.get("no_answer") else "No answer")}
+            if not out["error"] and out["answer"].strip():
+                ev = _acc_eval(key, helper, facts, name, q, out["answer"])
+                if ev is None:
+                    out["error"] = "The answer could not be checked."
+                else:
+                    out.update(ev)
+            job["done"] += 1
+            return out
+
+        tasks = [(q, e) for q in questions for e in engines]
+        job["total"] = len(tasks)
+        with ThreadPoolExecutor(max_workers=CITE_PARALLEL) as ex:
+            results = list(ex.map(one, tasks))
+        per = {}
+        wrong = {}
+        for r in results:
+            e = per.setdefault(r["engine"], {"correct": 0, "wrong": 0, "unverified": 0, "answers": 0, "unrecognised": 0, "errors": 0})
+            if r.get("error"):
+                e["errors"] += 1
+                continue
+            e["answers"] += 1
+            if not r.get("recognised", True):
+                e["unrecognised"] += 1
+            for c in r.get("claims") or []:
+                e[c["verdict"]] += 1
+                if c["verdict"] == "wrong":
+                    k = (c.get("topic") or c["claim"][:60]).lower()
+                    w = wrong.setdefault(k, {"topic": c.get("topic") or "", "claim": c["claim"], "correct": c.get("correct"), "engines": set(), "count": 0})
+                    w["engines"].add(r["engine"])
+                    w["count"] += 1
+        for e in per.values():
+            judged = e["correct"] + e["wrong"]
+            e["accuracy"] = round(100 * e["correct"] / judged) if judged else None
+        tc = sum(e["correct"] for e in per.values())
+        tw = sum(e["wrong"] for e in per.values())
+        wl = sorted(({**w, "engines": sorted(w["engines"]), "fix": _acc_fix(w["topic"] + " " + w["claim"])} for w in wrong.values()), key=lambda x: -x["count"])
+        run = {"at": time.strftime("%Y-%m-%d %H:%M:%S"), "engines": engines, "questions": questions, "results": results,
+               "summary": {"accuracy": round(100 * tc / (tc + tw)) if tc + tw else None, "correct": tc, "wrong": tw,
+                           "unverified": sum(e["unverified"] for e in per.values()), "unrecognised": sum(e["unrecognised"] for e in per.values()),
+                           "answers": sum(e["answers"] for e in per.values()), "by_engine": per, "wrong_list": wl[:20]}}
+        with _ACC_LOCK:
+            d = load_accuracy(pid)
+            d["runs"] = [run] + d["runs"][:9]
+            _save_accuracy(pid, d)
+        findings = [_task(f"accuracy:{(w['topic'] or w['claim'][:60]).lower()}", "accuracy",
+                          f"Correct what AI says about {w['topic'] or 'the business'}",
+                          f"{', '.join(DFS_ENGINES.get(e, e) for e in w['engines'])} said: “{w['claim']}”." + (f" Correct: {w['correct']}." if w.get("correct") else ""),
+                          w["fix"], "content", "high") for w in wl[:8]]
+        if results and any(not r.get("error") for r in results):
+            _merge_tasks(pid, findings, {"accuracy"}, None)
+    except Exception as e:
+        job["error"] = f"Accuracy check failed: {type(e).__name__}: {e}"[:300]
+    finally:
+        job["running"] = False
+
+
+def start_accuracy(p):
+    pid = str(p.get("project_id", ""))
+    proj = next((x for x in load_projects() if x.get("id") == pid), None)
+    if not proj:
+        return {"error": "Choose a client project first."}, 400
+    if not openrouter_key(None):
+        return {"error": "The accuracy check needs an OpenRouter key (it checks each answer with your helper model)."}, 400
+    d = load_accuracy(pid)
+    facts = str(p.get("facts") if "facts" in p else d["facts"]).strip()[:6000]
+    if len(facts) < 20:
+        return {"error": "Add the fact sheet first: the facts answers are checked against."}, 400
+    questions = [q for q in (_clean_str(x, 300) for x in (p.get("questions") or d["questions"] or _acc_default_questions(proj))) if q][:10]
+    engines = _acc_engines(proj)
+    if not engines:
+        return {"error": "Choose AI engines for this client (on the project) or add models in Settings."}, 400
+    if (ACC_JOBS.get(pid) or {}).get("running"):
+        return {"ok": True, "running": True}, 200
+    with _ACC_LOCK:
+        d["facts"], d["questions"] = facts, questions
+        _save_accuracy(pid, d)
+    ACC_JOBS[pid] = {"running": True, "done": 0, "total": len(questions) * len(engines), "error": ""}
+    threading.Thread(target=_acc_run, args=(proj, facts, questions, engines), daemon=True).start()
+    return {"ok": True, "running": True}, 200
+
+
+# ---------------------------------------------------------------- prospect audits
+PROS_JOBS = {}
+_PROS_LOCK = threading.Lock()
+PROS_ID_RE = re.compile(r"^[a-f0-9]{10}$")
+COUNTRY_CODES = {"United States": "US", "United Kingdom": "GB", "Canada": "CA", "Australia": "AU", "Ireland": "IE", "New Zealand": "NZ",
+                 "India": "IN", "Bangladesh": "BD", "Singapore": "SG", "United Arab Emirates": "AE", "Germany": "DE", "France": "FR",
+                 "Spain": "ES", "Italy": "IT", "Netherlands": "NL", "Sweden": "SE", "South Africa": "ZA", "Brazil": "BR", "Mexico": "MX", "Japan": "JP"}
+
+
+def _pros_dir():
+    return os.path.join(DATA_DIR, "prospects")
+
+
+def _load_prospect(xid):
+    if not PROS_ID_RE.match(xid or ""):
+        return None
+    try:
+        with open(os.path.join(_pros_dir(), xid + ".json"), encoding="utf-8") as f:
+            return json.load(f)
+    except Exception:
+        return None
+
+
+def _save_prospect(x):
+    os.makedirs(_pros_dir(), exist_ok=True)
+    tmp = os.path.join(_pros_dir(), x["id"] + ".json.tmp")
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(x, f)
+    os.replace(tmp, os.path.join(_pros_dir(), x["id"] + ".json"))
+
+
+def _prospect_list():
+    out = []
+    for p in _json_files_newest_first(_pros_dir()):
+        try:
+            with open(p, encoding="utf-8") as f:
+                out.append(json.load(f))
+        except Exception:
+            continue
+    return out
+
+
+def _prospect_engines():
+    if dfs_public()["ready"]:
+        return ["chatgpt/app", "gemini/app", AIO_ID]
+    return (load_settings().get("models") or [])[:3]
+
+
+def prospects_state():
+    rows = []
+    for x in _prospect_list():
+        job = PROS_JOBS.get(x["id"]) or {}
+        rows.append({k: x.get(k) for k in ("id", "name", "site", "created_at", "status", "error", "count", "engines", "report_id", "client_id", "summary")}
+                    | {"step": job.get("step") or x.get("step", ""), "running": bool(job.get("running"))})
+    return {"prospects": rows, "engines": _prospect_engines(), "dfs": dfs_public()["ready"]}, 200
+
+
+def start_prospect(p):
+    if not openrouter_key(None):
+        return {"error": "Prospect audits need an OpenRouter key in Settings."}, 400
+    try:
+        site = _normalize_url(str(p.get("url", "")))
+    except BlockedURL as e:
+        return {"error": str(e)}, 400
+    if "." not in _bare_host(site):
+        return {"error": "Enter the prospect's website, like example.com."}, 400
+    engines = _prospect_engines()
+    if not engines:
+        return {"error": "Add AI models in Settings, or a DataForSEO login for the real ChatGPT and Gemini apps."}, 400
+    try:
+        count = int(p.get("count", 20))
+    except (TypeError, ValueError):
+        count = 20
+    count = count if count in (10, 20, 30) else 20
+    x = {"id": secrets.token_hex(5), "site": site, "name": _bare_host(site), "created_at": time.strftime("%Y-%m-%d %H:%M:%S"),
+         "status": "running", "step": "Starting", "count": count, "engines": engines, "error": ""}
+    _save_prospect(x)
+    PROS_JOBS[x["id"]] = {"running": True, "step": "Starting"}
+    threading.Thread(target=_prospect_run, args=(x,), daemon=True).start()
+    return {"ok": True, "id": x["id"]}, 200
+
+
+def _pros_step(x, step):
+    PROS_JOBS[x["id"]]["step"] = step
+    x["step"] = step
+
+
+def _prospect_run(x):
+    host = _bare_host(x["site"])
+    _COST_CTX.set({"feature": "Prospect audits", "site": host, "pid": ""})
+    job = PROS_JOBS[x["id"]]
+    try:
+        _pros_step(x, "Reading the website")
+        b, code = onboard_brand({"url": x["site"]})
+        if code != 200:
+            raise RuntimeError(b.get("error") or "The website could not be analysed.")
+        brand = b["brand"]
+        x.update(brand=brand, read=b.get("read"), name=brand.get("brand_name") or host)
+        _pros_step(x, "Writing buyer questions")
+        pr, code = onboard_prompts({"brand": brand, "site": x["site"], "count": x["count"], "language": brand.get("language")})
+        if code != 200:
+            raise RuntimeError(pr.get("error") or "Questions could not be written.")
+        x["prompts"] = pr["prompts"]
+        _pros_step(x, "Finding competitors")
+        cp, code = onboard_competitors({"brand": brand, "site": x["site"], "count": 5})
+        x["competitors"] = cp.get("competitors") or [] if code == 200 else []
+        _pros_step(x, "Checking the website")
+        with ThreadPoolExecutor(max_workers=4) as ex:
+            fa, fr, fl, fp = ex.submit(check_access, x["site"]), ex.submit(_readiness, x["site"]), ex.submit(check_llms, x["site"]), ex.submit(pagespeed, x["site"])
+            access, acode = fa.result()
+            rd_, rcode, _t = fr.result()
+            llms_res, lcode = fl.result()
+            psi = fp.result()
+        checks = {}
+        if acode == 200:
+            agents = access["agents"]
+            blocked = [a["token"] for a in agents if a["verdict"] != "allowed"]
+            checks["access"] = {"ok": len(agents) - len(blocked), "total": len(agents), "blocked": blocked[:10],
+                                "robots": [a["token"] for a in agents if a["verdict"] == "blocked_robots"][:10]}
+        if rcode == 200:
+            checks["readiness"] = {"score": rd_["score"], "fails": [c["label"] for c in rd_.get("checks") or [] if c["status"] == "fail"][:6]}
+        if lcode == 200:
+            checks["llms"] = any(f.get("exists") for f in (llms_res or {}).get("files") or [])
+        if psi and psi.get("score") is not None:
+            checks["speed"] = psi["score"]
+        x["checks"] = checks
+        _save_prospect(x)
+        waited = 0
+        while any(j.get("status") == "running" for j in CITES.values()):
+            _pros_step(x, "Waiting for another AI answer test to finish")
+            time.sleep(10)
+            waited += 10
+            if waited > 1800:
+                raise RuntimeError("Another AI answer test kept running for 30 minutes. Try again later.")
+        city = [s.strip() for s in (brand.get("city") or "").split(",") if s.strip()]
+        loc = {"city": city[0], "region": city[1] if len(city) > 1 else "", "country": COUNTRY_CODES.get(brand.get("country"), "")} if city else None
+        r, code = start_cite({"domain": host, "brands": [x["name"]] + list(brand.get("other_names") or []),
+                              "competitors": [f"{c['name']} ({c['domain']})" if c.get("domain") else c["name"] for c in x["competitors"]],
+                              "prompts": [q["text"] for q in x["prompts"]], "models": x["engines"], "engine": "auto", "location": loc,
+                              "positions": True, "sentiment": False, "language": brand.get("language") or "", "aio_location": brand.get("country") or "",
+                              "cost_feature": "Prospect audits"})
+        if code != 200:
+            raise RuntimeError(r.get("error") or "The AI answer test could not start.")
+        x["cite_id"] = r["id"]
+        cj = CITES[r["id"]]
+        while cj.get("status") == "running":
+            _pros_step(x, f"Asking AI assistants: {len(cj.get('results') or [])} of {cj.get('total') or '?'} answers")
+            time.sleep(3)
+        if cj.get("status") != "finished" and not cj.get("results"):
+            raise RuntimeError("The AI answer test did not finish.")
+        _pros_step(x, "Writing the snapshot")
+        x["summary"] = _prospect_summary(x, cj)
+        rid = _render_prospect(x)
+        x.update(report_id=rid, status="done", step="Done")
+    except Exception as e:
+        x.update(status="failed", error=str(e)[:300], step="Failed")
+    finally:
+        job["running"] = False
+        _save_prospect(x)
+
+
+def _prospect_summary(x, cj):
+    s = cj.get("summary") or cite_summary(cj)
+    rc = _rival_counts(cj)
+    rivals = sorted(({"name": v["name"], "q": v["q"]} for v in rc["rivals"].values()), key=lambda v: -v["q"])[:6]
+    proj = {"prompts": x.get("prompts") or []}
+    gaps = _gap_questions(proj, cj)
+    _n, _sov, _top, opps = _cite_insights(cj)
+    comp_domains = [c.get("domain") for c in x.get("competitors") or [] if c.get("domain")]
+    opps = [(h, c) for h, c in opps if not any(_domain_match(h, d) for d in comp_domains)]
+    ch = x.get("checks") or {}
+    fixes = []
+    if gaps:
+        fixes.append(("Publish pages that answer the questions buyers ask AI",
+                      f"AI recommends other firms on {len(gaps)} of {rc['questions']} questions, for example “{gaps[0]['question']}”."))
+    acc = ch.get("access") or {}
+    if acc.get("blocked"):
+        fixes.append(("Let AI crawlers read the website",
+                      f"{len(acc['blocked'])} of {acc['total']} AI crawlers are blocked{' by robots.txt' if acc.get('robots') else ' or get an error'}, so AI tools can't use the site."))
+    rdy = ch.get("readiness") or {}
+    if rdy.get("fails"):
+        fixes.append(("Make key pages easy for AI to quote", f"The homepage scores {rdy['score']}/100 for AI readiness: {', '.join(rdy['fails'][:3]).lower()}."))
+    if opps:
+        fixes.append(("Get listed on the sites AI trusts", f"AI cites {', '.join(h for h, _c in opps[:3])} in this market, but not with this business."))
+    if ch.get("speed") is not None and ch["speed"] < 50:
+        fixes.append(("Speed up the mobile site", f"Google PageSpeed scores the homepage {ch['speed']}/100 on mobile."))
+    if ch.get("llms") is False:
+        fixes.append(("Add an llms.txt guide for AI tools", "There is none yet; it points AI tools to the most important pages."))
+    if len(fixes) < 5 and rivals:
+        fixes.append(("Track visibility against competitors every week", f"{rivals[0]['name']} is named on {rivals[0]['q']} of {rc['questions']} questions today."))
+    return {"questions": rc["questions"], "named_q": rc["you"], "top3_q": s.get("top3_q"), "score": s.get("score"),
+            "rivals": rivals, "gaps": gaps[:5], "fixes": fixes[:5], "answers": s.get("answers")}
+
+
+PROS_CSS = """
+*{box-sizing:border-box}body{margin:0;font:14px/1.5 'Instrument Sans',system-ui,-apple-system,'Segoe UI',sans-serif;color:#18181b;background:#f4f4f5}
+.bar{display:flex;justify-content:flex-end;padding:10px 16px;background:#18181b}.bar a{color:#fff;background:#c2410c;border-radius:8px;padding:7px 14px;text-decoration:none;font-weight:600}
+.page{max-width:820px;margin:18px auto;background:#fff;border-radius:14px;padding:30px 36px;box-shadow:0 1px 3px rgba(0,0,0,.08)}
+.top{display:flex;justify-content:space-between;align-items:center;border-bottom:2px solid #18181b;padding-bottom:12px}.top img{height:26px}.top span{font-size:12px;color:#71717a}
+h1{font:800 28px/1.15 Archivo,'Instrument Sans',sans-serif;font-stretch:110%;margin:18px 0 4px}.sub{color:#71717a;margin:0 0 16px;font-size:13px}
+.stats{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin:6px 0 18px}.stat{border:1px solid #e4e4e7;border-radius:12px;padding:12px 14px}
+.stat b{display:block;font:800 30px/1.1 Archivo,sans-serif}.stat span{font-size:12.5px;color:#52525b}.stat.bad b{color:#b91c1c}.stat.warn b{color:#b45309}.stat.ok b{color:#15803d}
+h2{font-size:15px;margin:16px 0 8px}.rows .r{display:grid;grid-template-columns:190px 1fr 40px;gap:10px;align-items:center;margin:4px 0;font-size:13px}
+.rows .t{height:12px;background:#f4f4f5;border-radius:6px;overflow:hidden}.rows .f{height:100%;background:#a1a1aa;border-radius:6px}.rows .you .f{background:#c2410c}.rows .you{font-weight:700}
+.cols{display:grid;grid-template-columns:1.2fr 1fr;gap:20px}ul{margin:0;padding-left:18px}li{margin:4px 0;font-size:13px}.muted{color:#71717a;font-size:12px}
+.chk{display:flex;justify-content:space-between;border-bottom:1px solid #f4f4f5;padding:5px 0;font-size:13px}.ok{color:#15803d;font-weight:700}.no{color:#b91c1c;font-weight:700}
+ol.fix{margin:0;padding-left:20px}ol.fix li{margin:6px 0}ol.fix b{display:block;font-size:13.5px}ol.fix span{color:#52525b;font-size:12.5px}
+.cta{margin-top:18px;background:#18181b;color:#fff;border-radius:12px;padding:16px 18px}.cta b{font-size:16px;display:block}.cta span{color:#d4d4d8;font-size:13px}
+.foot{margin-top:12px;font-size:11px;color:#a1a1aa}
+@media print{body{background:#fff}.bar{display:none}.page{margin:0;box-shadow:none;border-radius:0;padding:0;max-width:none}@page{size:A4;margin:12mm}}
+@media (max-width:640px){.stats,.cols{grid-template-columns:1fr}.rows .r{grid-template-columns:120px 1fr 30px}.page{padding:20px}}
+"""
+
+
+def _render_prospect(x):
+    s = x["summary"]
+    st = load_settings()
+    agency = (st.get("agency_name") or "").strip() or "Your agency"
+    contact = (st.get("agency_contact") or "").strip()
+    q, named = s["questions"] or 0, s["named_q"] or 0
+    pct = round(100 * named / q) if q else 0
+    eng = ", ".join(DFS_ENGINES.get(e, e.split("/")[-1]) for e in x["engines"])
+    top = s["rivals"][0] if s["rivals"] else None
+    rows = [{"name": x["name"], "q": named, "you": True}] + [dict(r, you=False) for r in s["rivals"][:5]]
+    rows.sort(key=lambda r: -r["q"])
+    mx = max([r["q"] for r in rows] + [1])
+    bars = "".join(f'<div class="r{" you" if r["you"] else ""}"><span>{_he(r["name"])}{" (you)" if r["you"] else ""}</span>'
+                   f'<div class="t"><div class="f" style="width:{round(100 * r["q"] / mx)}%"></div></div><span>{r["q"]}</span></div>' for r in rows)
+    gaps = "".join(f'<li>{_he(g["question"])}' + (f' <span class="muted">AI names {_he(", ".join(g["named"][:2]))}</span>' if g.get("named") else "") + "</li>"
+                   for g in s["gaps"]) or "<li>None in this sample.</li>"
+    ch = x.get("checks") or {}
+    def chk(label, good, text):
+        return f'<div class="chk"><span>{label}</span><span class="{"ok" if good else "no"}">{_he(text)}</span></div>'
+    acc = ch.get("access")
+    checks = ((chk("AI crawlers allowed", not acc["blocked"], f'{acc["ok"]} of {acc["total"]}') if acc else chk("AI crawlers allowed", False, "Not reachable"))
+              + (chk("Homepage AI readiness", ch["readiness"]["score"] >= 75, f'{ch["readiness"]["score"]}/100') if ch.get("readiness") else "")
+              + (chk("llms.txt guide for AI", ch["llms"], "Yes" if ch["llms"] else "Missing") if "llms" in ch else "")
+              + (chk("Mobile page speed", ch["speed"] >= 50, f'{ch["speed"]}/100') if ch.get("speed") is not None else ""))
+    fixes = "".join(f"<li><b>{_he(t)}</b><span>{_he(w)}</span></li>" for t, w in s["fixes"])
+    logo = logo_data_uri("light")
+    date = time.strftime("%d %B %Y")
+    rid = re.sub(r"[^A-Za-z0-9_-]", "", secrets.token_urlsafe(24))[:32]
+    html_doc = f"""<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow"><title>AI visibility snapshot: {_he(x['name'])}</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@100..125,700..800&family=Instrument+Sans:wght@400..700&display=swap">
+<style>{PROS_CSS}</style></head><body><div class="bar"><a href="/r/{rid}.pdf">Download PDF</a></div><main class="page">
+<div class="top">{f'<img src="{logo}" alt="{_he(agency)}">' if logo else f'<strong>{_he(agency)}</strong>'}<span>AI visibility snapshot · {date}</span></div>
+<h1>How AI assistants see {_he(x['name'])}</h1>
+<p class="sub">{_he(_bare_host(x['site']))} · {q} questions real buyers ask, put to {_he(eng)}</p>
+<div class="stats"><div class="stat {'ok' if pct >= 50 else 'warn' if pct >= 20 else 'bad'}"><b>{named} of {q}</b><span>questions where AI names {_he(x['name'])}</span></div>
+<div class="stat {'ok' if (s.get('top3_q') or 0) >= q / 3 else 'warn' if s.get('top3_q') else 'bad'}"><b>{s.get('top3_q') or 0}</b><span>questions where it is in AI's top 3</span></div>
+<div class="stat {'bad' if top and top['q'] > named else 'ok'}"><b>{top['q'] if top else 0}</b><span>questions where {_he(top['name']) if top else 'the top competitor'} is named</span></div></div>
+<h2>Who AI recommends</h2><div class="rows">{bars}</div>
+<div class="cols"><div><h2>Questions you are missing</h2><ul>{gaps}</ul></div><div><h2>Is the website ready for AI?</h2>{checks}</div></div>
+<h2>5 fixes we would make in month one</h2><ol class="fix">{fixes}</ol>
+<div class="cta"><b>Want the full picture?</b><span>{_he(agency)} tracks AI visibility every week across ChatGPT, Gemini, Google and Claude, fixes what holds you back and reports the progress.{(' ' + _he(contact)) if contact else ''}</span></div>
+<p class="foot">AI answers vary between runs; this snapshot reflects the answers given on {date}. Prepared by {_he(agency)}.</p>
+</main></body></html>"""
+    d = _reports_dir()
+    os.makedirs(d, exist_ok=True)
+    with open(os.path.join(d, rid + ".html"), "w", encoding="utf-8") as f:
+        f.write(html_doc)
+    with open(os.path.join(d, rid + ".json"), "w", encoding="utf-8") as f:
+        json.dump({"id": rid, "project_id": "prospect-" + x["id"], "name": x["name"], "site": x["site"], "kind": "prospect",
+                   "created_at": time.strftime("%Y-%m-%d %H:%M:%S"), "title": "AI visibility snapshot"}, f)
+    return rid
+
+
+def prospect_convert(p):
+    x = _load_prospect(str(p.get("id", "")))
+    if not x or x.get("status") != "done":
+        return {"error": "Only finished audits can become clients."}, 400
+    if x.get("client_id") and any(pr.get("id") == x["client_id"] for pr in load_projects()):
+        return {"ok": True, "id": x["client_id"]}, 200
+    b = x.get("brand") or {}
+    code = COUNTRY_CODES.get(b.get("country"), b.get("country") or "")
+    city = [s.strip() for s in (b.get("city") or "").split(",") if s.strip()]
+    loc = ", ".join([city[0], city[1] if len(city) > 1 else "", code]) if city else ""
+    body, c = save_project({"id": "", "name": (x.get("name") or "")[:80], "site": x["site"], "brands": [x["name"]] + list(b.get("other_names") or []),
+                            "location": loc, "questions": [], "competitors": [], "prompts": x.get("prompts") or [],
+                            "competitor_meta": x.get("competitors") or [], "engines": x.get("engines") or [], "language": b.get("language") or "en",
+                            "country": b.get("country") or "", "brand_book": b})
+    if c != 200:
+        return body, c
+    x["client_id"] = body.get("id")
+    _save_prospect(x)
+    return {"ok": True, "id": x["client_id"]}, 200
+
+
+def prospect_delete(p):
+    x = _load_prospect(str(p.get("id", "")))
+    if not x:
+        return {"error": "Not found."}, 404
+    if (PROS_JOBS.get(x["id"]) or {}).get("running"):
+        return {"error": "Wait for the audit to finish."}, 400
+    if x.get("report_id"):
+        delete_report(x["report_id"])
+    try:
+        os.remove(os.path.join(_pros_dir(), x["id"] + ".json"))
+    except OSError:
+        pass
+    return {"ok": True}, 200
+
+
 # ---------------------------------------------------------------- AI citations
 CITES = {}
 _CITE_LOCK = threading.Lock()
@@ -5911,7 +6586,7 @@ def ask_search(key, model, prompt, engine, location):
     payload = {"model": model, "temperature": 0.3,
                "messages": [{"role": "system", "content": "You are a helpful assistant. Search the web to answer with current information, and cite your sources."},
                             {"role": "user", "content": prompt}],
-               "tools": [{"type": "openrouter:web_search", "parameters": params}]}
+               "tools": [{"type": "openrouter:web_search", "parameters": params}], "usage": {"include": True}}
     req = urllib.request.Request(OPENROUTER_URL, data=json.dumps(payload).encode(), headers={
         "Authorization": f"Bearer {key}", "Content-Type": "application/json",
         "HTTP-Referer": "http://localhost", "X-Title": "Clay Visibility Studio"})
@@ -5942,6 +6617,7 @@ def ask_search(key, model, prompt, engine, location):
         err = data["error"]
         return {"error": (err.get("message", str(err)) if isinstance(err, dict) else str(err))[:600],
                 "ms": int((time.time() - t0) * 1000)}
+    log_cost("OpenRouter", (data.get("usage") or {}).get("cost"), model)
     try:
         msg = data["choices"][0]["message"]
     except Exception:
@@ -6023,6 +6699,7 @@ def list_cites():
 
 
 def _run_cite(job):
+    _COST_CTX.set({"feature": job.get("cost_feature") or "AI answer tests", "site": job["domain"]})
     brand = {"label": job["domain"], "names": job["brands"], "domain": job["domain"]}
     comps = [_parse_entity(c) for c in job["competitors"]]
 
@@ -6140,6 +6817,7 @@ def start_cite(p):
         job = {"id": secrets.token_hex(6), "domain": domain, "brands": _str_list(p.get("brands"), 10, 80),
                "competitors": _str_list(p.get("competitors"), 10, 120), "prompts": prompts, "models": models,
                "engine": engine, "location": location, "status": "running", "total": len(prompts) * len(models),
+               "cost_feature": str(p.get("cost_feature") or "")[:40] or None,
                "done": 0, "started_at": time.strftime("%Y-%m-%d %H:%M:%S"), "finished_at": "", "error": "",
                "results": [], "stop": False, "key": key, "sentiment": bool(p.get("sentiment", True)),
                "positions": bool(p.get("positions", True)), "helper": helper_model(),
@@ -6152,7 +6830,7 @@ def start_cite(p):
 
 # ---------------------------------------------------------------- AI helpers: score, sentiment, question ideas, outreach briefs
 def or_chat(key, model, system, user, temperature=0.3, timeout=120):
-    payload = {"model": model, "temperature": temperature,
+    payload = {"model": model, "temperature": temperature, "usage": {"include": True},
                "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}]}
     req = urllib.request.Request(OPENROUTER_URL, data=json.dumps(payload).encode(), headers={
         "Authorization": f"Bearer {key}", "Content-Type": "application/json",
@@ -6178,6 +6856,7 @@ def or_chat(key, model, system, user, temperature=0.3, timeout=120):
     if "error" in data:
         err = data["error"]
         return None, (err.get("message", str(err)) if isinstance(err, dict) else str(err))[:400]
+    log_cost("OpenRouter", (data.get("usage") or {}).get("cost"), model)
     try:
         content = data["choices"][0]["message"]["content"] or ""
     except Exception:
@@ -6858,7 +7537,7 @@ class Handler(BaseHTTPRequestHandler):
                 try:
                     with open(os.path.join(_reports_dir(), rid + ".json"), encoding="utf-8") as f:
                         meta = json.load(f)
-                    fname = re.sub(r"[^A-Za-z0-9.-]+", "-", f"AI-visibility-report-{meta.get('name', 'client')}-{meta.get('created_at', '')[:10]}") + ".pdf"
+                    fname = re.sub(r"[^A-Za-z0-9.-]+", "-", f"AI-visibility-{'snapshot' if meta.get('kind') == 'prospect' else 'report'}-{meta.get('name', 'client')}-{meta.get('created_at', '')[:10]}") + ".pdf"
                 except Exception:
                     fname = "AI-visibility-report.pdf"
                 hdrs["Content-Disposition"] = f'attachment; filename="{fname}"'
@@ -6949,6 +7628,19 @@ class Handler(BaseHTTPRequestHandler):
         elif path == "/api/cite/rates":
             q = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
             self._json(prompt_rates((q.get("domain") or [""])[0], (q.get("runs") or ["8"])[0]))
+        elif path == "/api/prospects":
+            body, code = prospects_state()
+            self._json(body, code)
+        elif path == "/api/costs":
+            q = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
+            self._json(cost_report((q.get("month") or [""])[0]))
+        elif path == "/api/costs/balances":
+            body, code = cost_balances()
+            self._json(body, code)
+        elif path == "/api/accuracy":
+            q = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
+            body, code = accuracy_state((q.get("project") or [""])[0])
+            self._json(body, code)
         elif path == "/api/portfolio":
             self._json(portfolio())
         elif path == "/api/dash":
@@ -6988,6 +7680,7 @@ class Handler(BaseHTTPRequestHandler):
         path = urllib.parse.urlsplit(self.path).path
         if path.startswith("/mcp/"):
             return mcp_http(self, path[5:])
+        _COST_CTX.set({"feature": "Other", "site": ""})
         if path.startswith("/api/brand/logo/"):
             if not self._authorized():
                 return self._deny()
@@ -7012,6 +7705,7 @@ class Handler(BaseHTTPRequestHandler):
                 raise ValueError
         except Exception:
             return self._json({"error": "Invalid request body"}, 400)
+        set_cost_ctx(path, payload)
 
         if path == "/api/portal/login":
             ip = self._client_ip()
@@ -7063,6 +7757,24 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(body, code)
             if path == "/api/traffic/refresh":
                 body, code = traffic_refresh(payload)
+                return self._json(body, code)
+            if path == "/api/prospects/start":
+                body, code = start_prospect(payload)
+                return self._json(body, code)
+            if path == "/api/prospects/convert":
+                body, code = prospect_convert(payload)
+                return self._json(body, code)
+            if path == "/api/prospects/delete":
+                body, code = prospect_delete(payload)
+                return self._json(body, code)
+            if path == "/api/accuracy/save":
+                body, code = accuracy_save(payload)
+                return self._json(body, code)
+            if path == "/api/accuracy/draft":
+                body, code = accuracy_draft_facts(payload)
+                return self._json(body, code)
+            if path == "/api/accuracy/start":
+                body, code = start_accuracy(payload)
                 return self._json(body, code)
             if path == "/api/reviews/check":
                 body, code = start_reviews(payload)
