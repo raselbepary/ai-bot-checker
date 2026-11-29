@@ -23,6 +23,7 @@
       <a href="#/tasks" data-page="tasks"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg><span>Tasks</span></a>
       <a href="#/content" data-page="content"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg><span>Content</span></a>
       <a href="#/reviews" data-page="reviews"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2l3.1 6.3 6.9 1-5 4.9 1.2 6.8L12 17.8 5.8 21l1.2-6.8-5-4.9 6.9-1z"/></svg><span>Reviews</span></a>
+      <a href="#/traffic" data-page="traffic"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 17l6-6 4 4 8-8"/><path d="M15 7h6v6"/></svg><span>AI traffic</span></a>
       <a href="#/projects" data-page="projects"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg><span>Projects</span></a>
       <a href="#/reports" data-page="reports"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><rect x="8" y="2" width="8" height="4" rx="1" ry="1"/></svg><span>Reports</span></a>
       <a href="#/monitor" data-page="monitor"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg><span>Monitoring</span></a>
@@ -220,6 +221,42 @@
         </div>
         <section class="panel"><h2>Recent reviews</h2><ul class="gaplist rivlist" id="rvList" style="max-height:520px"></ul></section>
         <section class="panel"><h2>History</h2><div class="tablewrap"><table id="rvHistory"></table></div></section>
+      </div>
+    </div>
+
+    <div class="page hidden" id="page-traffic">
+      <header class="pagehead">
+        <h1>AI traffic</h1>
+        <p class="lede">Visits that AI assistants send to the client's site, from Google Analytics, next to search demand from Search Console. This is the proof that AI visibility turns into visitors and leads.</p>
+      </header>
+      <div class="empty" id="trafficEmpty">Choose a client in the sidebar to see their AI traffic. <a class="links" href="#/projects">Go to projects</a></div>
+      <div id="trafficMain" class="hidden">
+        <div class="wiznote warn hidden" id="trNoGoogle">Connect a Google account first: <a class="links" style="margin:0" href="#/settings">Settings, Google Analytics and Search Console</a>.</div>
+        <section class="panel">
+          <h2>Data sources for this client</h2>
+          <div class="grid2" style="margin-top:10px">
+            <div><label class="fld" for="trGa4">GA4 property</label><select id="trGa4"><option value="">Loading…</option></select></div>
+            <div><label class="fld" for="trGsc">Search Console site</label><select id="trGsc"><option value="">Loading…</option></select></div>
+          </div>
+          <div class="row" style="margin-top:12px">
+            <button class="ghost" id="trLink">Save</button>
+            <label class="note" for="trDays" style="margin:0">Period</label><select id="trDays" style="width:auto"><option value="28">Last 28 days</option><option value="90">Last 90 days</option></select>
+            <button id="trRefresh">Refresh data</button><span class="note" style="margin:0" id="trNote"></span>
+          </div>
+        </section>
+        <div class="scorecards" id="trCards"></div>
+        <div class="grid2" style="margin-top:18px">
+          <section class="panel"><h2>By AI assistant</h2><div class="tablewrap"><table id="trEngines"></table></div><p class="note" id="trEngNote"></p></section>
+          <section class="panel"><h2>Daily AI visits</h2><div id="trDaily"></div><div class="subhead">Pages AI sends visitors to</div><div class="tablewrap"><table id="trPages"></table></div></section>
+        </div>
+        <section class="panel" id="trGscPanel">
+          <h2>Search Console</h2>
+          <div class="note" id="trGscNote" style="margin:4px 0 10px"></div>
+          <div class="grid2">
+            <div><div class="subhead" style="margin-top:0">Question-style searches <span class="note" style="margin:0;font-weight:400">the kind people also ask AI</span></div><div class="tablewrap"><table id="trQuestions"></table></div></div>
+            <div><div class="subhead" style="margin-top:0">Top searches</div><div class="tablewrap"><table id="trQueries"></table></div></div>
+          </div>
+        </section>
       </div>
     </div>
 
@@ -975,6 +1012,22 @@
           <button id="saveModels">Save models</button>
         </div>
         <div class="note" id="modelNote"></div>
+      </section>
+      <section class="panel">
+        <h2>Google Analytics and Search Console</h2>
+        <p class="hint">Connect one Google account that can see your clients' GA4 properties and Search Console sites (read-only). Setup takes about 10 minutes, once:</p>
+        <ol class="note" style="margin:0 0 12px;padding-left:20px;max-width:none">
+          <li>In <strong>Google Cloud Console</strong>, create a project (or use one) and enable the <strong>Google Analytics Data API</strong>, <strong>Google Analytics Admin API</strong> and <strong>Google Search Console API</strong>.</li>
+          <li>Open <strong>Google Auth Platform</strong> (OAuth consent screen): choose <strong>External</strong>, fill in the app name and your email, and click <strong>Publish app</strong> so access does not expire after 7 days. Google may show an "unverified app" warning when you sign in; for your own account you can continue.</li>
+          <li>Under <strong>Clients</strong>, create an OAuth client of type <strong>Web application</strong> and add this <strong>Authorized redirect URI</strong>: <code id="gRedirect"></code> <a class="links" style="margin:0" id="gRedirectCopy">Copy</a></li>
+          <li>Paste the client ID and secret below, save, then click <strong>Connect Google account</strong>.</li>
+        </ol>
+        <div class="grid2">
+          <div><label class="fld" for="gClientId">OAuth client ID</label><input id="gClientId" type="text" autocomplete="off" placeholder="1234-abc.apps.googleusercontent.com"></div>
+          <div><label class="fld" for="gClientSecret">OAuth client secret</label><input id="gClientSecret" type="password" autocomplete="new-password"></div>
+        </div>
+        <div class="row" style="margin-top:12px"><button class="ghost" id="gSave">Save</button><a class="btnlink" id="gConnect" href="/oauth/google/start">Connect Google account</a>
+          <a class="links" style="margin:0" id="gDisconnect">Disconnect</a><span class="note" style="margin:0" id="gNote"></span></div>
       </section>
       <section class="panel">
         <h2>MCP connection <span class="note" style="margin:0;font-weight:400">use this data from Claude or ChatGPT</span></h2>
