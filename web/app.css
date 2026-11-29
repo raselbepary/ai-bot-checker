@@ -436,6 +436,19 @@ a.btnlink.off{opacity:.5;pointer-events:none}
   .navlinks > .nav-agency{order:0}
 }
 
+/* ---------------------------------------------------------------- costs and accuracy */
+.claim{display:flex;gap:8px;align-items:flex-start;padding:5px 0;border-bottom:1px solid var(--line);font-size:13.5px}
+.claim:last-child{border-bottom:0}
+.claim .chip{flex:none}
+.claim .fix{display:block;color:var(--muted);font-size:12.5px;margin-top:2px}
+details.acc-ans{border:1px solid var(--line);border-radius:10px;padding:8px 12px;margin-bottom:8px;background:var(--surface)}
+details.acc-ans > summary{cursor:pointer;font-weight:600;font-size:14px}
+details.acc-ans .ans{white-space:pre-wrap;font-size:13px;color:var(--ink-2);background:var(--sunk);border-radius:8px;padding:10px;margin:8px 0;max-height:260px;overflow:auto}
+.wrongitem{border:1px solid var(--line);border-left:3px solid var(--bad);border-radius:10px;padding:10px 12px;margin-bottom:8px}
+.wrongitem .w1{font-weight:650}
+.wrongitem .w2{font-size:13px;margin-top:3px}
+.wrongitem .w3{font-size:12.5px;color:var(--muted);margin-top:4px}
+
 /* ---------------------------------------------------------------- report options */
 .secpick label{display:flex;gap:10px;align-items:flex-start;padding:9px 0;border-bottom:1px solid var(--line-soft);font-size:14px;cursor:pointer}
 .secpick label:last-child{border-bottom:0}
