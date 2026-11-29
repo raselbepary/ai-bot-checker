@@ -10,7 +10,7 @@ const QUESTIONS = {
   company: "What does this company do, and what concrete facts (sizes, counts, values, locations) does the page state?",
   missing: "Is any information on this page missing, contradictory, or shown as a placeholder (for example 0 values)? List it."
 };
-const PAGES = {dashboard: 'Dashboard', tasks: 'Tasks', content: 'Content', reviews: 'Reviews', projects: 'Projects', reports: 'Reports', monitor: 'Monitoring', bots: 'Bot view', jsgap: 'JavaScript gap', scan: 'Site scan', schema: 'Structured data', ready: 'AI readiness', access: 'AI access', logs: 'Crawler visits', llms: 'llms.txt', compare: 'Competitors', ai: 'AI test', cite: 'AI citations', settings: 'Settings'};
+const PAGES = {dashboard: 'Dashboard', tasks: 'Tasks', content: 'Content', reviews: 'Reviews', traffic: 'AI traffic', projects: 'Projects', reports: 'Reports', monitor: 'Monitoring', bots: 'Bot view', jsgap: 'JavaScript gap', scan: 'Site scan', schema: 'Structured data', ready: 'AI readiness', access: 'AI access', logs: 'Crawler visits', llms: 'llms.txt', compare: 'Competitors', ai: 'AI test', cite: 'AI citations', settings: 'Settings'};
 let LAST = null;
 let SETTINGS = {key_source: 'none', key_hint: '', models: [], storage_ok: false, auth: false};
 
@@ -33,7 +33,7 @@ function route(){
   const p = currentPage();
   Object.keys(PAGES).forEach(k => $('#page-' + k).classList.toggle('hidden', k !== p));
   $$('.nav nav a[data-page]').forEach(a => a.dataset.page === p ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current'));
-  $('#checkbar').classList.toggle('hidden', ['dashboard', 'tasks', 'content', 'reviews', 'settings', 'scan', 'access', 'llms', 'cite', 'projects', 'logs', 'ready', 'jsgap', 'compare', 'reports', 'monitor'].includes(p));
+  $('#checkbar').classList.toggle('hidden', ['dashboard', 'tasks', 'content', 'reviews', 'traffic', 'settings', 'scan', 'access', 'llms', 'cite', 'projects', 'logs', 'ready', 'jsgap', 'compare', 'reports', 'monitor'].includes(p));
   const head = $('#page-' + p + ' .pagehead');
   if (head && head.nextElementSibling !== $('#checkbar')) head.after($('#checkbar'));
   if (p === 'reports') renderReportsPage();
@@ -42,6 +42,7 @@ function route(){
   if (p === 'tasks') renderTasks();
   if (p === 'content') renderContent();
   if (p === 'reviews') renderReviews();
+  if (p === 'traffic') renderTraffic();
   document.title = `${PAGES[p]} – Clay Visibility Studio`;
 }
 window.addEventListener('hashchange', () => { route(); window.scrollTo(0, 0); });
@@ -79,6 +80,7 @@ function applySettings(s){
   renderLogos(s);
   scanEstimate();
   renderMcp(s);
+  renderGoogle(s);
   $('#psiKey').placeholder = s.psi_key_set ? 'Saved (enter a new key to replace it)' : 'PageSpeed API key';
   const df = s.dataforseo || {};
   [['#dfsLogin', df.login], ['#dfsLoc', df.location === 'United States' ? '' : df.location], ['#helperModel', s.helper_model]]
@@ -1057,7 +1059,7 @@ async function openLatestFor(id){
     if (p.latest.cite && p.latest.cite.id && !CITE) pollCite(p.latest.cite.id);
   }catch(e){}
 }
-$('#projectSel').onchange = () => { applyProject(activeProject(), true); if (currentPage() === 'dashboard') renderDashboard(); if (currentPage() === 'tasks') renderTasks(); if (currentPage() === 'reviews') renderReviews(); if (currentPage() === 'content'){ CEDIT = null; $('#cEditor').classList.add('hidden'); renderContent(); } };
+$('#projectSel').onchange = () => { applyProject(activeProject(), true); if (currentPage() === 'dashboard') renderDashboard(); if (currentPage() === 'tasks') renderTasks(); if (currentPage() === 'reviews') renderReviews(); if (currentPage() === 'traffic') renderTraffic(); if (currentPage() === 'content'){ CEDIT = null; $('#cEditor').classList.add('hidden'); renderContent(); } };
 
 function renderProjects(){
   const box = $('#projList');
@@ -2454,7 +2456,9 @@ async function renderDashboard(){
     + scoreCard('GEO score', s.geo, s.geo !== undefined ? `Readiness ${s.readiness.score}, ${s.access.ok} of ${s.access.total} crawlers allowed, llms.txt ${s.llms ? 'yes' : 'no'}` : s.at ? "Couldn't check the site at the last refresh; it may be down or blocking the tool" : 'Refresh to calculate', 'technical')
     + scoreCard('Site health', s.health ? s.health.score : null, s.health ? `${s.health.errors} pages with errors, ${s.health.warnings} with warnings, of ${s.health.pages} (${esc(s.health.date)})` : 'No site scan yet. <a class="links" style="margin:0" href="#/scan">Run one</a>', null)
     + scoreCard('Page speed', s.speed && s.speed.score !== undefined ? s.speed.score : null, s.speed ? (s.speed.error ? esc(s.speed.error) : `Mobile${s.speed.metrics && s.speed.metrics['Largest contentful paint'] ? ', LCP ' + esc(s.speed.metrics['Largest contentful paint']) : ''}`) : 'Refresh to measure', 'speed', 90, 50)
-    + scoreCard('Reviews', DASH.reviews ? DASH.reviews.score : null, DASH.reviews ? `Google ${DASH.reviews.google_rating ?? '–'}${DASH.reviews.google_count ? ' (' + DASH.reviews.google_count + ')' : ''}, Trustpilot ${DASH.reviews.tp_rating ?? '–'}` : 'Not checked yet. <a class="links" style="margin:0" href="#/reviews">Check reviews</a>', 'reviews', 85, 70);
+    + scoreCard('Reviews', DASH.reviews ? DASH.reviews.score : null, DASH.reviews ? `Google ${DASH.reviews.google_rating ?? '–'}${DASH.reviews.google_count ? ' (' + DASH.reviews.google_count + ')' : ''}, Trustpilot ${DASH.reviews.tp_rating ?? '–'}` : 'Not checked yet. <a class="links" style="margin:0" href="#/reviews">Check reviews</a>', 'reviews', 85, 70)
+    + (DASH.traffic ? numCard('AI traffic', DASH.traffic.ai_sessions.toLocaleString(), `visits from AI assistants, last ${DASH.traffic_days} days ${chg(DASH.traffic.ai_change)}${DASH.traffic.share !== null ? `, ${DASH.traffic.share}% of all` : ''}`)
+      : numCard('AI traffic', '–', 'Not connected. <a class="links" style="margin:0" href="#/traffic">Set up</a>'));
   $$('[data-tcat]').forEach(a => a.onclick = () => { store('abvc_tcat', a.dataset.tcat); });
   const c = DASH.counts || {};
   $('#dashCounts').innerHTML = ['pending', 'in_progress', 'in_review', 'completed'].map(k => `<span class="chip ${k === 'completed' ? 'ok' : 'na'}">${STATUS_LABELS[k]}: ${c[k] || 0}</span>`).join('');
@@ -2774,6 +2778,98 @@ $('#mcpCreate').onclick = async () => {
 $('#mcpOff').onclick = async () => {
   if (!confirm('Turn off the MCP connection? Connectors using it will stop working.')) return;
   const s = await post('/api/mcp/token', {action: 'off'}); applySettings(s); $('#mcpNote').textContent = 'Turned off.';
+};
+
+/* ---------------------------------------------------------------- AI traffic */
+let TRAFFIC = null, GPROPS = null;
+const chg = v => v === null || v === undefined ? '' : `<span class="chg ${v > 0 ? 'up' : v < 0 ? 'down' : ''}">${v > 0 ? '+' : ''}${v}%</span>`;
+const numCard = (label, value, sub) => `<div class="scard num"><div><div class="sl">${esc(label)}</div><div class="sv">${value}</div><div class="ss">${sub}</div></div></div>`;
+async function renderTraffic(){
+  const p = activeProject();
+  $('#trafficEmpty').classList.toggle('hidden', !!p); $('#trafficMain').classList.toggle('hidden', !p);
+  if (!p) return;
+  const g = (SETTINGS || {}).google || {};
+  $('#trNoGoogle').classList.toggle('hidden', !!g.connected);
+  if (g.connected && !GPROPS){
+    try{ GPROPS = await api('/api/google/properties'); }catch(e){ GPROPS = {ga4: [], gsc: [], errors: ['Could not load the Google properties.']}; }
+  }
+  const host = hostOf(p.site);
+  const ga = (GPROPS || {}).ga4 || [], gs = (GPROPS || {}).gsc || [];
+  const gaPick = p.ga4_property || '', gsPick = p.gsc_site || (gs.find(s => s.site.replace(/^sc-domain:/, '').replace(/^https?:\/\/(www\.)?/, '').replace(/\/$/, '') === host) || {}).site || '';
+  $('#trGa4').innerHTML = '<option value="">Not linked</option>' + ga.map(x => `<option value="${esc(x.id)}" ${x.id === gaPick ? 'selected' : ''}>${esc(x.name)} (${esc(x.account || '')})</option>`).join('');
+  $('#trGsc').innerHTML = '<option value="">Not linked</option>' + gs.map(x => `<option value="${esc(x.site)}" ${x.site === gsPick ? 'selected' : ''}>${esc(x.site)}</option>`).join('');
+  try{ TRAFFIC = await api('/api/traffic?project=' + encodeURIComponent(p.id)); }catch(e){ TRAFFIC = {}; }
+  if (TRAFFIC.days) $('#trDays').value = String(TRAFFIC.days);
+  $('#trNote').textContent = ((GPROPS || {}).errors || []).concat(TRAFFIC.errors || []).join(' ') || (TRAFFIC.fetched_at ? `Last refreshed ${TRAFFIC.fetched_at.slice(0, 16)}.` : (p.ga4_property || p.gsc_site ? 'Not refreshed yet.' : 'Link GA4 or Search Console, save, then refresh.'));
+  drawTraffic();
+}
+function drawTraffic(){
+  const t = TRAFFIC || {}, a = t.ga4, s = t.gsc, d = t.days || 28;
+  $('#trCards').innerHTML = (a ? numCard('AI visits', a.ai_sessions.toLocaleString(), `last ${d} days ${chg(a.ai_change)}`)
+      + numCard('Share of all visits', a.share === null ? '–' : a.share + '%', `${a.all_sessions.toLocaleString()} visits in total`)
+      + numCard('Engagement', a.ai_engagement === null ? '–' : a.ai_engagement + '%', `of AI visits are engaged; organic search ${a.organic_engagement === null ? '–' : a.organic_engagement + '%'}`)
+      + numCard('Key events from AI', a.key_events.toLocaleString(), a.revenue ? `revenue ${a.revenue.toLocaleString()}` : 'conversions set up in GA4') : '')
+    + (s ? numCard('Search clicks', s.clicks.toLocaleString(), `${s.impressions.toLocaleString()} impressions ${chg(s.clicks_change)}`) : '');
+  $('#trEngines').innerHTML = a && a.engines.length ? `<thead><tr><th>Assistant</th><th>Visits</th><th>Change</th><th>Engaged</th><th>Key events</th>${a.revenue ? '<th>Revenue</th>' : ''}</tr></thead><tbody>${
+    a.engines.map(e => `<tr><td><strong>${esc(e.name)}</strong><span class="sub">${esc(e.sources.join(', '))}</span></td><td class="num">${e.sessions.toLocaleString()}</td>
+      <td class="num">${chg(e.change) || (e.prev ? '' : 'new')}</td><td class="num">${e.engagement === null ? '–' : e.engagement + '%'}</td><td class="num">${e.key_events}</td>${a.revenue ? `<td class="num">${e.revenue.toLocaleString()}</td>` : ''}</tr>`).join('')}</tbody>`
+    : `<tbody><tr><td class="note">${a ? 'No visits from AI assistants in this period.' : 'Link a GA4 property and refresh.'}</td></tr></tbody>`;
+  $('#trEngNote').textContent = a ? 'Counted from the session source in GA4. Some AI visits arrive without a source (for example from apps) and show up as direct traffic, so these numbers are a minimum.' : '';
+  const daily = (a && a.daily) || [];
+  const max = Math.max(1, ...daily.map(x => x.sessions));
+  $('#trDaily').innerHTML = daily.length ? `<div class="daybars">${daily.map(x => `<div class="day" title="${esc(x.date)}: ${x.sessions}"><span class="real" style="height:${Math.round(100 * x.sessions / max)}%"></span></div>`).join('')}</div>
+    <div class="daylabels"><span>${esc(fmtYmd(daily[0].date))}</span><span>${esc(fmtYmd(daily[daily.length - 1].date))}</span></div>` : '<div class="note" style="margin:0">No daily data yet.</div>';
+  $('#trPages').innerHTML = a && a.pages.length ? `<thead><tr><th>Landing page</th><th>Visits</th><th>Key events</th></tr></thead><tbody>${
+    a.pages.map(x => `<tr><td class="url">${esc(x.page)}</td><td class="num">${x.sessions}</td><td class="num">${x.key_events}</td></tr>`).join('')}</tbody>` : '';
+  $('#trGscPanel').classList.toggle('hidden', !s);
+  if (s){
+    $('#trGscNote').innerHTML = `${esc(s.from)} to ${esc(s.to)}: ${s.clicks.toLocaleString()} clicks ${chg(s.clicks_change)}, ${s.impressions.toLocaleString()} impressions ${chg(s.impressions_change)}, CTR ${s.ctr}%, average position ${s.position}.`;
+    const qt = rows => rows.length ? `<thead><tr><th>Search</th><th>Clicks</th><th>Impressions</th><th>Position</th></tr></thead><tbody>${rows.map(r => `<tr><td>${esc(r.key)}</td><td class="num">${r.clicks}</td><td class="num">${r.impressions}</td><td class="num">${r.position}</td></tr>`).join('')}</tbody>`
+      : '<tbody><tr><td class="note">None in this period.</td></tr></tbody>';
+    $('#trQuestions').innerHTML = qt(s.questions); $('#trQueries').innerHTML = qt(s.queries);
+  }
+}
+const fmtYmd = v => v && v.length === 8 ? `${v.slice(0, 4)}-${v.slice(4, 6)}-${v.slice(6)}` : (v || '');
+$('#trLink').onclick = async () => {
+  const p = activeProject(); if (!p) return;
+  const r = await post('/api/google/link', {project_id: p.id, ga4_property: $('#trGa4').value, gsc_site: $('#trGsc').value});
+  if (r.error){ $('#trNote').textContent = r.error; return; }
+  p.ga4_property = $('#trGa4').value; p.gsc_site = $('#trGsc').value;
+  $('#trNote').textContent = 'Saved. Click “Refresh data”.';
+};
+$('#trRefresh').onclick = async () => {
+  const p = activeProject(); if (!p) return;
+  if ($('#trGa4').value !== (p.ga4_property || '') || $('#trGsc').value !== (p.gsc_site || '')) await $('#trLink').onclick();
+  $('#trRefresh').disabled = true; $('#trNote').textContent = 'Fetching from Google…';
+  try{
+    const r = await post('/api/traffic/refresh', {project_id: p.id, days: $('#trDays').value});
+    if (r.error){ $('#trNote').textContent = r.error; return; }
+    TRAFFIC = r; drawTraffic();
+    $('#trNote').textContent = (r.errors || []).join(' ') || `Refreshed ${r.fetched_at.slice(0, 16)}.`;
+  }catch(e){ $('#trNote').textContent = 'Could not fetch: ' + e.message; }
+  finally{ $('#trRefresh').disabled = false; }
+};
+
+/* ---------------------------------------------------------------- Google connection (settings) */
+function renderGoogle(s){
+  const g = s.google || {};
+  $('#gRedirect').textContent = location.origin + '/oauth/google/callback';
+  if (document.activeElement !== $('#gClientId')) $('#gClientId').value = g.client_id || '';
+  $('#gClientSecret').placeholder = g.secret_set ? 'Saved (enter a new one to replace it)' : '';
+  $('#gConnect').textContent = g.connected ? 'Reconnect' : 'Connect Google account';
+  $('#gConnect').classList.toggle('off', !(g.client_id && g.secret_set));
+  $('#gDisconnect').classList.toggle('hidden', !g.connected);
+  $('#gNote').textContent = g.error ? g.error : g.connected ? `Connected as ${g.email || 'your Google account'}.` : (g.client_id && g.secret_set ? 'Ready to connect.' : 'Add the client ID and secret first.');
+}
+$('#gRedirectCopy').onclick = () => navigator.clipboard.writeText($('#gRedirect').textContent).then(() => { $('#gNote').textContent = 'Redirect URI copied.'; });
+$('#gSave').onclick = async () => {
+  const s = await post('/api/settings', {google_client: {client_id: $('#gClientId').value, client_secret: $('#gClientSecret').value}});
+  if (s.error){ $('#gNote').textContent = s.error; return; }
+  $('#gClientSecret').value = ''; applySettings(s);
+};
+$('#gDisconnect').onclick = async () => {
+  if (!confirm('Disconnect the Google account? AI traffic data will stop refreshing until you connect again.')) return;
+  const s = await post('/api/google/disconnect', {}); GPROPS = null; applySettings(s);
 };
 
 /* ---------------------------------------------------------------- start */
