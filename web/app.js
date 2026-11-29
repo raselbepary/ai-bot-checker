@@ -1641,7 +1641,9 @@ async function loadCmpHistory(){
 
 /* ---------------------------------------------------------------- client reports */
 const REP_LABELS = [['access', 'AI crawler access'], ['readiness', 'AI readiness'], ['scan', 'Site scan'],
-  ['cite', 'Visibility in AI answers'], ['compare', 'Competitors'], ['monitor', 'Monitoring history']];
+  ['cite', 'Visibility in AI answers'], ['traffic', 'AI traffic'], ['reviews', 'Reviews'], ['speed', 'Page speed'],
+  ['compare', 'Competitors'], ['tasks', 'Work plan'], ['monitor', 'Monitoring history']];
+const REP_OLD = ['access', 'readiness', 'scan', 'cite', 'compare', 'monitor'];
 let REP_SECS = REP_LABELS.map(x => x[0]);
 async function renderReportsPage(){
   if (activeProject()){
@@ -1661,6 +1663,10 @@ async function renderReportsPage(){
     cite: c ? `Latest citation test from ${(c.started_at || '').slice(0, 10)}.` : 'No test yet; run one on AI citations.',
     compare: 'The latest comparison for this client, if there is one.',
     monitor: (m.last_run ? `Latest check ${m.last_run.slice(0, 10)}.` : 'Monitoring has not run yet.') + ' Full reports only.',
+    traffic: p.ga4_property || p.gsc_site ? 'The latest refresh on AI traffic.' : 'Link Google Analytics on AI traffic first.',
+    reviews: 'The latest review check, if there is one.',
+    speed: 'Mobile score from the latest dashboard refresh, or measured when the report is created.',
+    tasks: 'What was completed since the last report, what is in progress and what is next.',
   };
   if ($('#repMain').dataset.loaded !== p.id){
     $('#repTitle').value = prefs.title || 'AI visibility report';
@@ -1668,7 +1674,7 @@ async function renderReportsPage(){
     $('#repPages').value = (prefs.pages && prefs.pages.length ? prefs.pages : [p.site]).join('\n');
     $('#repNext').value = prefs.next_steps || '';
     $('#repNotes').value = '';
-    REP_SECS = prefs.sections || REP_LABELS.map(x => x[0]);
+    REP_SECS = prefs.sections ? prefs.sections.concat(REP_LABELS.map(x => x[0]).filter(k => !(prefs.known || REP_OLD).includes(k))) : REP_LABELS.map(x => x[0]);
     $('#repMain').dataset.loaded = p.id;
     $('#repStatus').textContent = '';
   }
@@ -1770,6 +1776,7 @@ async function renderMonitorPage(){
     $('#monScan').checked = m.scan !== false;
     $('#monLimit').value = String(m.scan_limit || 50);
     $('#monCite').checked = !!m.cite;
+    $('#monDash').checked = m.dashboard !== false; $('#monTraffic').checked = m.traffic !== false; $('#monReviews').checked = !!m.reviews;
     $('#monEmails').value = m.emails || '';
     $('#monNotify').value = m.notify || 'changes';
     $('#monMain').dataset.loaded = p.id;
@@ -1803,6 +1810,7 @@ $('#monSave').onclick = async () => {
   try{
     const d = await post('/api/monitor/save', {project_id: p.id, enabled: $('#monEnabled').checked, frequency: $('#monFreq').value,
       scan: $('#monScan').checked, scan_limit: Number($('#monLimit').value), cite: $('#monCite').checked,
+      dashboard: $('#monDash').checked, traffic: $('#monTraffic').checked, reviews: $('#monReviews').checked,
       emails: $('#monEmails').value, notify: $('#monNotify').value});
     if (d.error){ $('#monStatus').textContent = d.error; return; }
     $('#monStatus').textContent = d.monitor.enabled
