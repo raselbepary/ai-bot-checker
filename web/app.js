@@ -10,7 +10,7 @@ const QUESTIONS = {
   company: "What does this company do, and what concrete facts (sizes, counts, values, locations) does the page state?",
   missing: "Is any information on this page missing, contradictory, or shown as a placeholder (for example 0 values)? List it."
 };
-const PAGES = {projects: 'Projects', reports: 'Reports', monitor: 'Monitoring', bots: 'Bot view', jsgap: 'JavaScript gap', scan: 'Site scan', schema: 'Structured data', ready: 'AI readiness', access: 'AI access', logs: 'Crawler visits', llms: 'llms.txt', compare: 'Competitors', ai: 'AI test', cite: 'AI citations', settings: 'Settings'};
+const PAGES = {dashboard: 'Dashboard', tasks: 'Tasks', projects: 'Projects', reports: 'Reports', monitor: 'Monitoring', bots: 'Bot view', jsgap: 'JavaScript gap', scan: 'Site scan', schema: 'Structured data', ready: 'AI readiness', access: 'AI access', logs: 'Crawler visits', llms: 'llms.txt', compare: 'Competitors', ai: 'AI test', cite: 'AI citations', settings: 'Settings'};
 let LAST = null;
 let SETTINGS = {key_source: 'none', key_hint: '', models: [], storage_ok: false, auth: false};
 
@@ -33,11 +33,13 @@ function route(){
   const p = currentPage();
   Object.keys(PAGES).forEach(k => $('#page-' + k).classList.toggle('hidden', k !== p));
   $$('.nav nav a[data-page]').forEach(a => a.dataset.page === p ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current'));
-  $('#checkbar').classList.toggle('hidden', ['settings', 'scan', 'access', 'llms', 'cite', 'projects', 'logs', 'ready', 'jsgap', 'compare', 'reports', 'monitor'].includes(p));
+  $('#checkbar').classList.toggle('hidden', ['dashboard', 'tasks', 'settings', 'scan', 'access', 'llms', 'cite', 'projects', 'logs', 'ready', 'jsgap', 'compare', 'reports', 'monitor'].includes(p));
   const head = $('#page-' + p + ' .pagehead');
   if (head && head.nextElementSibling !== $('#checkbar')) head.after($('#checkbar'));
   if (p === 'reports') renderReportsPage();
   if (p === 'monitor') renderMonitorPage();
+  if (p === 'dashboard') renderDashboard();
+  if (p === 'tasks') renderTasks();
   document.title = `${PAGES[p]} – Clay Visibility Studio`;
 }
 window.addEventListener('hashchange', () => { route(); window.scrollTo(0, 0); });
@@ -74,6 +76,7 @@ function applySettings(s){
   $('#smtpPass').placeholder = sm.password_set ? 'Saved (leave empty to keep it)' : '';
   renderLogos(s);
   scanEstimate();
+  $('#psiKey').placeholder = s.psi_key_set ? 'Saved (enter a new key to replace it)' : 'PageSpeed API key';
   const df = s.dataforseo || {};
   [['#dfsLogin', df.login], ['#dfsLoc', df.location === 'United States' ? '' : df.location], ['#helperModel', s.helper_model]]
     .forEach(([sel, v]) => { if (document.activeElement !== $(sel)) $(sel).value = v || ''; });
@@ -1050,7 +1053,7 @@ async function openLatestFor(id){
     if (p.latest.cite && p.latest.cite.id && !CITE) pollCite(p.latest.cite.id);
   }catch(e){}
 }
-$('#projectSel').onchange = () => applyProject(activeProject(), true);
+$('#projectSel').onchange = () => { applyProject(activeProject(), true); if (currentPage() === 'dashboard') renderDashboard(); if (currentPage() === 'tasks') renderTasks(); };
 
 function renderProjects(){
   const box = $('#projList');
@@ -2418,6 +2421,120 @@ $('#wCancel').onclick = () => {
   $('#wiz').classList.add('hidden'); WIZ = null;
 };
 $('#wManual').onclick = () => { $('#wiz').classList.add('hidden'); WIZ = null; openProjectForm(null); };
+
+/* ---------------------------------------------------------------- dashboard */
+const CAT_LABELS = {technical: 'Technical', content: 'Content', citations: 'Citations', speed: 'Speed', reviews: 'Reviews'};
+const STATUS_LABELS = {pending: 'Pending', in_progress: 'In progress', in_review: 'In review', completed: 'Completed', dismissed: 'Dismissed'};
+let DASH = null, dashTimer = null;
+function dialSvg(score, good = 75, fair = 50){
+  if (score === null || score === undefined) return '<svg class="dial" width="64" height="64" viewBox="0 0 64 64" aria-hidden="true"><circle cx="32" cy="32" r="26" fill="none" stroke="var(--line)" stroke-width="7"/><text x="32" y="38" text-anchor="middle" font-family="Archivo, sans-serif" font-weight="800" font-size="17" fill="var(--faint)">–</text></svg>';
+  const color = score >= good ? 'var(--ok)' : score >= fair ? '#d97706' : 'var(--bad)', c = 2 * Math.PI * 26, off = c * (1 - Math.max(0, Math.min(100, score)) / 100);
+  return `<svg class="dial" width="64" height="64" viewBox="0 0 64 64" aria-hidden="true"><circle cx="32" cy="32" r="26" fill="none" stroke="var(--line)" stroke-width="7"/>
+    <circle cx="32" cy="32" r="26" fill="none" stroke="${color}" stroke-width="7" stroke-linecap="round" stroke-dasharray="${c.toFixed(1)}" stroke-dashoffset="${off.toFixed(1)}" transform="rotate(-90 32 32)"/>
+    <text x="32" y="38" text-anchor="middle" font-family="Archivo, sans-serif" font-weight="800" font-size="17" fill="var(--ink)">${score}</text></svg>`;
+}
+function scoreCard(label, score, sub, cat, good, fair, opts = {}){
+  const n = cat && DASH ? (DASH.open_by_cat || {})[cat] || 0 : null;
+  return `<div class="scard">${dialSvg(score, good, fair)}<div><div class="sl">${esc(label)}</div><div class="ss">${sub}</div>
+    ${n !== null ? `<div class="st">${n ? `<a class="links" style="margin:0" href="#/tasks" data-tcat="${cat}">${plural(n, 'open task')}</a>` : '<span class="note" style="margin:0">No open tasks</span>'}</div>` : ''}${opts.extra || ''}</div></div>`;
+}
+async function renderDashboard(){
+  const p = activeProject();
+  $('#dashEmpty').classList.toggle('hidden', !!p); $('#dashMain').classList.toggle('hidden', !p);
+  if (!p) return;
+  try{ DASH = await api('/api/dash?project=' + encodeURIComponent(p.id)); }catch(e){ $('#dashNote').textContent = 'Could not load the dashboard.'; return; }
+  if (DASH.error){ $('#dashNote').textContent = DASH.error; return; }
+  const s = DASH.snapshot || {}, v = DASH.visibility;
+  $('#dashScores').innerHTML =
+    scoreCard('AI visibility', v ? v.score : null, v ? `Named on ${v.named_q || 0} of ${v.questions || 0} questions, ${esc(v.date)}` : 'No citation test yet. <a class="links" style="margin:0" href="#/cite">Run one</a>', 'content', 50, 20)
+    + scoreCard('GEO score', s.geo, s.geo !== undefined ? `Readiness ${s.readiness.score}, ${s.access.ok} of ${s.access.total} crawlers allowed, llms.txt ${s.llms ? 'yes' : 'no'}` : s.at ? "Couldn't check the site at the last refresh; it may be down or blocking the tool" : 'Refresh to calculate', 'technical')
+    + scoreCard('Site health', s.health ? s.health.score : null, s.health ? `${s.health.errors} pages with errors, ${s.health.warnings} with warnings, of ${s.health.pages} (${esc(s.health.date)})` : 'No site scan yet. <a class="links" style="margin:0" href="#/scan">Run one</a>', null)
+    + scoreCard('Page speed', s.speed && s.speed.score !== undefined ? s.speed.score : null, s.speed ? (s.speed.error ? esc(s.speed.error) : `Mobile${s.speed.metrics && s.speed.metrics['Largest contentful paint'] ? ', LCP ' + esc(s.speed.metrics['Largest contentful paint']) : ''}`) : 'Refresh to measure', 'speed', 90, 50);
+  $$('[data-tcat]').forEach(a => a.onclick = () => { store('abvc_tcat', a.dataset.tcat); });
+  const c = DASH.counts || {};
+  $('#dashCounts').innerHTML = ['pending', 'in_progress', 'in_review', 'completed'].map(k => `<span class="chip ${k === 'completed' ? 'ok' : 'na'}">${STATUS_LABELS[k]}: ${c[k] || 0}</span>`).join('');
+  $('#dashTop').innerHTML = (DASH.top || []).map(t => `<li><span class="chip ${t.priority === 'high' ? 'bad' : t.priority === 'medium' ? 'warn' : 'na'}">${esc(t.priority)}</span> <strong>${esc(t.title)}</strong>
+    <span class="where">${esc(CAT_LABELS[t.category] || t.category)} · ${esc(STATUS_LABELS[t.status])}</span></li>`).join('')
+    || `<li class="note" style="margin:0">${DASH.refreshed_at ? 'No open tasks. Nice.' : 'Click “Refresh scores and tasks” to find what to work on.'}</li>`;
+  const tr = (DASH.trend || []).filter(x => x.score !== null && x.score !== undefined);
+  $('#dashTrend').innerHTML = tr.length >= 2 ? `<div class="trendbars">${tr.map(x => `<div class="tbar cur" title="${esc(x.date)}: ${x.score}"><em>${x.score}</em><span style="height:${Math.max(3, x.score)}%"></span></div>`).join('')}</div>
+    <div class="daylabels"><span>${esc(tr[0].date)}</span><span>${esc(tr[tr.length - 1].date)}</span></div>`
+    : '<div class="note" style="margin:0">Run the citation test again over time to see the trend.</div>';
+  $('#dashSov').innerHTML = (DASH.sov || []).length ? bars(DASH.sov.map(x => [x.name, x.q, !!x.you])) : '<div class="note" style="margin:0">No citation test yet.</div>';
+  const sp = s.speed;
+  $('#dashSpeed').innerHTML = !sp ? '<div class="note" style="margin:0">Refresh to measure page speed.</div>' : sp.error ? `<div class="note" style="margin:0">${esc(sp.error)}</div>`
+    : `<div class="grid2"><div><table><tbody>${Object.entries(sp.metrics || {}).map(([k, val]) => `<tr><td>${esc(k)}</td><td class="num">${esc(val)}</td></tr>`).join('')}</tbody></table>
+      ${sp.field ? `<p class="note">Real-user data from Chrome: ${esc(sp.field.toLowerCase())}.</p>` : ''}</div>
+      <div><div class="subhead" style="margin-top:0">Biggest savings</div><ul class="gaplist rivlist">${(sp.opportunities || []).map(o => `<li>${esc(o.title)} <span class="where">${esc(o.saving || '')}</span></li>`).join('') || '<li class="note" style="margin:0">No major opportunities.</li>'}</ul></div></div>`;
+  $('#dashNote').textContent = DASH.running ? 'Refreshing: checking crawler access, page readiness, llms.txt and page speed. This takes about a minute…'
+    : DASH.error ? DASH.error : DASH.refreshed_at ? `Last refreshed ${DASH.refreshed_at.slice(0, 16)}.` : 'Not refreshed yet.';
+  $('#dashRefresh').disabled = DASH.running;
+  clearTimeout(dashTimer);
+  if (DASH.running) dashTimer = setTimeout(() => { if (['dashboard', 'tasks'].includes(currentPage())) (currentPage() === 'dashboard' ? renderDashboard : renderTasks)(); }, 4000);
+}
+async function dashRefresh(){
+  const p = activeProject(); if (!p) return;
+  const d = await post('/api/dash/refresh', {project_id: p.id});
+  if (d.error){ $('#dashNote').textContent = d.error; $('#tNote').textContent = d.error; return; }
+  currentPage() === 'tasks' ? renderTasks() : renderDashboard();
+}
+$('#dashRefresh').onclick = dashRefresh;
+
+/* ---------------------------------------------------------------- tasks */
+let TASKS = null;
+async function renderTasks(){
+  const p = activeProject();
+  $('#tasksEmpty').classList.toggle('hidden', !!p); $('#tasksMain').classList.toggle('hidden', !p);
+  if (!p) return;
+  if (load('abvc_tcat')){ $('#tFilterCat').value = load('abvc_tcat'); store('abvc_tcat', ''); }
+  try{
+    TASKS = await api('/api/tasks?project=' + encodeURIComponent(p.id));
+    const st = await api('/api/dash?project=' + encodeURIComponent(p.id));
+    $('#tNote').textContent = st.running ? 'Refreshing tasks, about a minute…' : st.error ? st.error : TASKS.refreshed_at ? `Last refreshed ${TASKS.refreshed_at.slice(0, 16)}.` : 'Not refreshed yet. Click “Refresh tasks”.';
+    $('#tRefresh').disabled = st.running;
+    clearTimeout(dashTimer);
+    if (st.running) dashTimer = setTimeout(() => { if (currentPage() === 'tasks') renderTasks(); }, 4000);
+  }catch(e){ $('#tNote').textContent = 'Could not load tasks.'; return; }
+  drawBoard();
+}
+function drawBoard(){
+  const cat = $('#tFilterCat').value, prio = $('#tFilterPrio').value, done = $('#tShowDone').checked;
+  const order = {high: 0, medium: 1, low: 2};
+  const list = (TASKS.tasks || []).filter(t => (!cat || t.category === cat) && (!prio || t.priority === prio))
+    .sort((a, b) => (order[a.priority] - order[b.priority]) || (a.created_at || '').localeCompare(b.created_at || ''));
+  const cols = ['pending', 'in_progress', 'in_review', 'completed'].concat(done ? ['dismissed'] : []);
+  $('#tBoard').innerHTML = cols.map(col => {
+    const items = list.filter(t => t.status === col);
+    const shown = col === 'completed' && !done ? items.slice(0, 5) : items;
+    return `<div class="bcol"><h3><span>${STATUS_LABELS[col]}</span><span>${items.length}</span></h3>${shown.map(t => `<div class="tcard">
+      <span class="chip ${t.priority === 'high' ? 'bad' : t.priority === 'medium' ? 'warn' : 'na'}">${esc(t.priority)}</span> <span class="chip na">${esc(CAT_LABELS[t.category] || t.category)}</span>
+      <div class="tt">${esc(t.title)}</div>${t.why ? `<div class="tw">${esc(t.why)}</div>` : ''}
+      ${t.action ? `<div class="ta"><b>What to do:</b> ${esc(t.action)}</div>` : ''}${t.url ? `<div class="tw"><a class="links" style="margin:0" href="${esc(t.url)}" target="_blank" rel="noopener">${esc(t.url.replace(/^https?:\/\//, ''))}</a></div>` : ''}
+      ${t.note ? `<div class="tn">${esc(t.note)}</div>` : ''}
+      <div class="tf"><select data-tstat="${esc(t.id)}" aria-label="Status">${Object.entries(STATUS_LABELS).map(([k, l]) => `<option value="${k}" ${k === t.status ? 'selected' : ''}>${l}</option>`).join('')}</select>
+        <select data-tprio="${esc(t.id)}" aria-label="Priority">${['high', 'medium', 'low'].map(k => `<option value="${k}" ${k === t.priority ? 'selected' : ''}>${k}</option>`).join('')}</select>
+        ${t.status !== 'dismissed' ? `<button class="del" data-tdel="${esc(t.id)}">${t.auto ? 'Dismiss' : 'Delete'}</button>` : ''}</div></div>`).join('')}
+      ${items.length > shown.length ? `<div class="note" style="margin:4px">And ${items.length - shown.length} more; tick “Show completed” to see them.</div>` : ''}
+      ${!items.length ? '<div class="note" style="margin:4px">Nothing here.</div>' : ''}</div>`;
+  }).join('');
+  const upd = async body => { const p = activeProject(); const r = await post('/api/tasks/update', Object.assign({project_id: p.id}, body)); if (r.error) $('#tNote').textContent = r.error; renderTasks(); };
+  $$('[data-tstat]').forEach(s => s.onchange = () => upd({id: s.dataset.tstat, status: s.value}));
+  $$('[data-tprio]').forEach(s => s.onchange = () => upd({id: s.dataset.tprio, priority: s.value}));
+  $$('[data-tdel]').forEach(b => b.onclick = () => upd({id: b.dataset.tdel, delete: true}));
+}
+['#tFilterCat', '#tFilterPrio', '#tShowDone'].forEach(s => $(s).addEventListener('change', () => TASKS && drawBoard()));
+$('#tRefresh').onclick = dashRefresh;
+$('#tAdd').onclick = async () => {
+  const p = activeProject(); if (!p) return;
+  const r = await post('/api/tasks/add', {project_id: p.id, title: $('#tNewTitle').value, category: $('#tNewCat').value, priority: $('#tNewPrio').value});
+  if (r.error){ $('#tNote').textContent = r.error; return; }
+  $('#tNewTitle').value = ''; renderTasks();
+};
+$('#savePsi').onclick = async () => {
+  const s = await post('/api/settings', {psi_key: $('#psiKey').value});
+  if (s.error){ $('#psiNote').textContent = s.error; return; }
+  $('#psiKey').value = ''; applySettings(s); $('#psiNote').textContent = 'Saved.';
+};
 
 /* ---------------------------------------------------------------- start */
 async function init(){
