@@ -10,7 +10,7 @@ const QUESTIONS = {
   company: "What does this company do, and what concrete facts (sizes, counts, values, locations) does the page state?",
   missing: "Is any information on this page missing, contradictory, or shown as a placeholder (for example 0 values)? List it."
 };
-const PAGES = {dashboard: 'Dashboard', tasks: 'Tasks', content: 'Content', projects: 'Projects', reports: 'Reports', monitor: 'Monitoring', bots: 'Bot view', jsgap: 'JavaScript gap', scan: 'Site scan', schema: 'Structured data', ready: 'AI readiness', access: 'AI access', logs: 'Crawler visits', llms: 'llms.txt', compare: 'Competitors', ai: 'AI test', cite: 'AI citations', settings: 'Settings'};
+const PAGES = {dashboard: 'Dashboard', tasks: 'Tasks', content: 'Content', reviews: 'Reviews', projects: 'Projects', reports: 'Reports', monitor: 'Monitoring', bots: 'Bot view', jsgap: 'JavaScript gap', scan: 'Site scan', schema: 'Structured data', ready: 'AI readiness', access: 'AI access', logs: 'Crawler visits', llms: 'llms.txt', compare: 'Competitors', ai: 'AI test', cite: 'AI citations', settings: 'Settings'};
 let LAST = null;
 let SETTINGS = {key_source: 'none', key_hint: '', models: [], storage_ok: false, auth: false};
 
@@ -33,7 +33,7 @@ function route(){
   const p = currentPage();
   Object.keys(PAGES).forEach(k => $('#page-' + k).classList.toggle('hidden', k !== p));
   $$('.nav nav a[data-page]').forEach(a => a.dataset.page === p ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current'));
-  $('#checkbar').classList.toggle('hidden', ['dashboard', 'tasks', 'content', 'settings', 'scan', 'access', 'llms', 'cite', 'projects', 'logs', 'ready', 'jsgap', 'compare', 'reports', 'monitor'].includes(p));
+  $('#checkbar').classList.toggle('hidden', ['dashboard', 'tasks', 'content', 'reviews', 'settings', 'scan', 'access', 'llms', 'cite', 'projects', 'logs', 'ready', 'jsgap', 'compare', 'reports', 'monitor'].includes(p));
   const head = $('#page-' + p + ' .pagehead');
   if (head && head.nextElementSibling !== $('#checkbar')) head.after($('#checkbar'));
   if (p === 'reports') renderReportsPage();
@@ -41,6 +41,7 @@ function route(){
   if (p === 'dashboard') renderDashboard();
   if (p === 'tasks') renderTasks();
   if (p === 'content') renderContent();
+  if (p === 'reviews') renderReviews();
   document.title = `${PAGES[p]} – Clay Visibility Studio`;
 }
 window.addEventListener('hashchange', () => { route(); window.scrollTo(0, 0); });
@@ -77,6 +78,7 @@ function applySettings(s){
   $('#smtpPass').placeholder = sm.password_set ? 'Saved (leave empty to keep it)' : '';
   renderLogos(s);
   scanEstimate();
+  renderMcp(s);
   $('#psiKey').placeholder = s.psi_key_set ? 'Saved (enter a new key to replace it)' : 'PageSpeed API key';
   const df = s.dataforseo || {};
   [['#dfsLogin', df.login], ['#dfsLoc', df.location === 'United States' ? '' : df.location], ['#helperModel', s.helper_model]]
@@ -1055,7 +1057,7 @@ async function openLatestFor(id){
     if (p.latest.cite && p.latest.cite.id && !CITE) pollCite(p.latest.cite.id);
   }catch(e){}
 }
-$('#projectSel').onchange = () => { applyProject(activeProject(), true); if (currentPage() === 'dashboard') renderDashboard(); if (currentPage() === 'tasks') renderTasks(); if (currentPage() === 'content'){ CEDIT = null; $('#cEditor').classList.add('hidden'); renderContent(); } };
+$('#projectSel').onchange = () => { applyProject(activeProject(), true); if (currentPage() === 'dashboard') renderDashboard(); if (currentPage() === 'tasks') renderTasks(); if (currentPage() === 'reviews') renderReviews(); if (currentPage() === 'content'){ CEDIT = null; $('#cEditor').classList.add('hidden'); renderContent(); } };
 
 function renderProjects(){
   const box = $('#projList');
@@ -2451,7 +2453,8 @@ async function renderDashboard(){
     scoreCard('AI visibility', v ? v.score : null, v ? `Named on ${v.named_q || 0} of ${v.questions || 0} questions, ${esc(v.date)}` : 'No citation test yet. <a class="links" style="margin:0" href="#/cite">Run one</a>', 'content', 50, 20)
     + scoreCard('GEO score', s.geo, s.geo !== undefined ? `Readiness ${s.readiness.score}, ${s.access.ok} of ${s.access.total} crawlers allowed, llms.txt ${s.llms ? 'yes' : 'no'}` : s.at ? "Couldn't check the site at the last refresh; it may be down or blocking the tool" : 'Refresh to calculate', 'technical')
     + scoreCard('Site health', s.health ? s.health.score : null, s.health ? `${s.health.errors} pages with errors, ${s.health.warnings} with warnings, of ${s.health.pages} (${esc(s.health.date)})` : 'No site scan yet. <a class="links" style="margin:0" href="#/scan">Run one</a>', null)
-    + scoreCard('Page speed', s.speed && s.speed.score !== undefined ? s.speed.score : null, s.speed ? (s.speed.error ? esc(s.speed.error) : `Mobile${s.speed.metrics && s.speed.metrics['Largest contentful paint'] ? ', LCP ' + esc(s.speed.metrics['Largest contentful paint']) : ''}`) : 'Refresh to measure', 'speed', 90, 50);
+    + scoreCard('Page speed', s.speed && s.speed.score !== undefined ? s.speed.score : null, s.speed ? (s.speed.error ? esc(s.speed.error) : `Mobile${s.speed.metrics && s.speed.metrics['Largest contentful paint'] ? ', LCP ' + esc(s.speed.metrics['Largest contentful paint']) : ''}`) : 'Refresh to measure', 'speed', 90, 50)
+    + scoreCard('Reviews', DASH.reviews ? DASH.reviews.score : null, DASH.reviews ? `Google ${DASH.reviews.google_rating ?? '–'}${DASH.reviews.google_count ? ' (' + DASH.reviews.google_count + ')' : ''}, Trustpilot ${DASH.reviews.tp_rating ?? '–'}` : 'Not checked yet. <a class="links" style="margin:0" href="#/reviews">Check reviews</a>', 'reviews', 85, 70);
   $$('[data-tcat]').forEach(a => a.onclick = () => { store('abvc_tcat', a.dataset.tcat); });
   const c = DASH.counts || {};
   $('#dashCounts').innerHTML = ['pending', 'in_progress', 'in_review', 'completed'].map(k => `<span class="chip ${k === 'completed' ? 'ok' : 'na'}">${STATUS_LABELS[k]}: ${c[k] || 0}</span>`).join('');
@@ -2701,6 +2704,77 @@ function drawRates(){
       ${r.engines.map(m => cell(row.cells[m])).join('')}${cell({named: row.named_tests, total: row.tests, last: null})}</tr>`).join('')}</tbody>`;
 }
 $('#rateRuns').onchange = () => renderRates(true);
+
+/* ---------------------------------------------------------------- reviews */
+let REVIEWS = null, rvTimer = null, REV_PID = '';
+const starStr = r => r === null || r === undefined ? '' : '★'.repeat(Math.round(r)) + '☆'.repeat(Math.max(0, 5 - Math.round(r)));
+async function renderReviews(){
+  const p = activeProject();
+  $('#reviewsEmpty').classList.toggle('hidden', !!p); $('#reviewsMain').classList.toggle('hidden', !p);
+  if (!p) return;
+  try{ REVIEWS = await api('/api/reviews?project=' + encodeURIComponent(p.id)); }catch(e){ $('#rvNote').textContent = 'Could not load reviews.'; return; }
+  if (REVIEWS.error){ $('#rvNote').textContent = REVIEWS.error; return; }
+  const st = REVIEWS.settings || {};
+  if (REV_PID !== p.id){ $('#rvGoogle').value = st.google || ''; $('#rvTp').value = st.trustpilot || ''; $('#rvBrand').value = st.brand || ''; $('#rvWeb').checked = st.web !== false; REV_PID = p.id; }
+  const L = REVIEWS.latest, s = (L && L.summary) || {};
+  const dfs = ((SETTINGS || {}).dataforseo || {}).ready;
+  $('#rvCheck').disabled = REVIEWS.running || !dfs;
+  $('#rvNote').textContent = !dfs ? 'Add a DataForSEO login in Settings first.' : REVIEWS.running ? `${REVIEWS.step || 'Working'}…` : REVIEWS.error ? REVIEWS.error
+    : L ? `Last checked ${L.at.slice(0, 16)}.${(L.errors || []).length ? ' ' + L.errors.join(' ') : ''}` : 'Not checked yet.';
+  const g = (L && L.google) || null, tp = (L && L.trustpilot) || null, w = (L && L.web) || null;
+  const card = (label, score, sub, good, fair) => `<div class="scard">${dialSvg(score, good, fair)}<div><div class="sl">${esc(label)}</div><div class="ss">${sub}</div></div></div>`;
+  $('#rvCards').innerHTML = !L ? '' : card('Review score', s.score, s.score === null || s.score === undefined ? 'Needs a Google or Trustpilot rating' : 'Average rating as a percentage', 85, 70)
+    + card('Google', g && g.rating ? Math.round(g.rating / 5 * 100) : null, g && g.rating ? `<span class="stars">${starStr(g.rating)}</span> ${g.rating} from ${g.count || 0} reviews` : 'No Google reviews found', 85, 70)
+    + card('Trustpilot', tp && tp.rating ? Math.round(tp.rating / 5 * 100) : null, tp && tp.rating ? `<span class="stars">${starStr(tp.rating)}</span> ${tp.rating} from ${tp.count || 0} reviews` : (st.trustpilot ? 'No Trustpilot reviews found' : 'Not tracked'), 85, 70)
+    + card('Web sentiment', w && w.total ? Math.round(100 * w.positive / Math.max(1, w.positive + w.negative + w.neutral)) : null, w && w.total ? `${w.total.toLocaleString()} mentions, ${w.negative.toLocaleString()} negative, ${w.forums.toLocaleString()} in forums` : 'No web mentions found', 60, 40);
+  const th = L && L.themes;
+  $('#rvThemes').innerHTML = !L ? '<div class="note" style="margin:0">Run a check to see what customers praise and complain about.</div>'
+    : !th ? '<div class="note" style="margin:0">Not enough review text to summarise.</div>'
+    : `<div class="themes"><h3>Praised</h3><ul>${(th.praise || []).map(x => `<li>${esc(x)}</li>`).join('') || '<li>Nothing stands out.</li>'}</ul>
+      <h3>Complaints</h3><ul>${(th.complaints || []).map(x => `<li>${esc(x)}</li>`).join('') || '<li>None found.</li>'}</ul>
+      <h3>What to do</h3><ul>${(th.actions || []).map(x => `<li>${esc(x)}</li>`).join('')}</ul></div>
+      <p class="note">Review tasks are on the <a class="links" style="margin:0" href="#/tasks" onclick="store('abvc_tcat','reviews')">Tasks</a> board.</p>`;
+  $('#rvWebOut').innerHTML = !w ? '<div class="note" style="margin:0">Not tracked or nothing found.</div>'
+    : `<p class="note" style="margin-top:0">Mentions of the brand across news, blogs, forums and other sites, from DataForSEO's index.</p>
+      <div class="barlist">${bars([['Positive', w.positive, false], ['Neutral', w.neutral, false], ['Negative', w.negative, false]])}</div>
+      <div class="subhead">Sites mentioning the brand most</div><ul class="gaplist rivlist">${(w.top_domains || []).map(d => `<li>${esc(d.domain)} <span class="where">${Number(d.count || 0).toLocaleString()} mentions</span></li>`).join('') || '<li class="note" style="margin:0">None.</li>'}</ul>`;
+  const items = ((g && g.items) || []).concat((tp && tp.items) || []).slice(0, 40);
+  $('#rvList').innerHTML = items.length ? items.map(i => `<li><span class="stars">${starStr(i.rating)}</span> <span class="chip na">${esc(i.source)}</span>
+      ${i.rating !== null && i.rating <= 3 && i.source === 'Google' ? (i.replied ? '<span class="chip ok">Replied</span>' : '<span class="chip bad">No reply</span>') : ''}
+      <div style="margin-top:4px">${esc(i.text || '(no text)')}</div><span class="where">${esc(i.author || '')}${i.date ? ' · ' + esc(i.date.slice(0, 10)) : ''}</span></li>`).join('')
+    : '<li class="note" style="margin:0">No reviews collected yet.</li>';
+  const h = REVIEWS.history || [];
+  $('#rvHistory').innerHTML = h.length ? `<thead><tr><th>Checked</th><th>Score</th><th>Google</th><th>Trustpilot</th><th>Positive · neutral · negative</th><th>Web mentions</th></tr></thead><tbody>${
+    h.map(x => `<tr><td class="num">${esc(x.at.slice(0, 16))}</td><td class="num">${x.score ?? '–'}</td><td class="num">${x.google_rating ?? '–'}${x.google_count ? ` (${x.google_count})` : ''}</td>
+      <td class="num">${x.tp_rating ?? '–'}${x.tp_count ? ` (${x.tp_count})` : ''}</td><td class="num">${x.positive || 0} · ${x.neutral || 0} · ${x.negative || 0}</td><td class="num">${x.web_total ?? '–'}</td></tr>`).join('')}</tbody>`
+    : '<tbody><tr><td class="note">No checks yet.</td></tr></tbody>';
+  clearTimeout(rvTimer);
+  if (REVIEWS.running) rvTimer = setTimeout(() => { if (currentPage() === 'reviews') renderReviews(); }, 5000);
+}
+$('#rvCheck').onclick = async () => {
+  const p = activeProject(); if (!p) return;
+  const r = await post('/api/reviews/check', {project_id: p.id, google: $('#rvGoogle').value, trustpilot: $('#rvTp').value, brand: $('#rvBrand').value, web: $('#rvWeb').checked});
+  if (r.error){ $('#rvNote').textContent = r.error; return; }
+  renderReviews();
+};
+
+/* ---------------------------------------------------------------- MCP connection */
+function renderMcp(s){
+  const tok = s.mcp_token;
+  $('#mcpBox').innerHTML = tok ? `<div class="row" style="gap:8px"><code id="mcpUrl">${esc(location.origin + '/mcp/' + tok)}</code><a class="links" style="margin:0" id="mcpCopy">Copy</a></div>`
+    : '<div class="note" style="margin:0">Not set up.</div>';
+  $('#mcpCreate').textContent = tok ? 'Regenerate address' : 'Create connector address';
+  $('#mcpOff').classList.toggle('hidden', !tok);
+  if (tok) $('#mcpCopy').onclick = () => navigator.clipboard.writeText($('#mcpUrl').textContent).then(() => { $('#mcpNote').textContent = 'Copied.'; });
+}
+$('#mcpCreate').onclick = async () => {
+  if ((SETTINGS || {}).mcp_token && !confirm('Regenerate the address? Connectors using the old one will stop working.')) return;
+  const s = await post('/api/mcp/token', {action: 'create'}); applySettings(s); $('#mcpNote').textContent = 'Ready. Add this address as a custom connector.';
+};
+$('#mcpOff').onclick = async () => {
+  if (!confirm('Turn off the MCP connection? Connectors using it will stop working.')) return;
+  const s = await post('/api/mcp/token', {action: 'off'}); applySettings(s); $('#mcpNote').textContent = 'Turned off.';
+};
 
 /* ---------------------------------------------------------------- start */
 async function init(){
