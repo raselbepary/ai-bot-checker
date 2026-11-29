@@ -14,6 +14,8 @@ The sidebar is organized the way the work is usually done: pick a client, check 
 
 | Page | What it does |
 |---|---|
+| **Dashboard** | One screen per client: AI visibility, a GEO score (page readiness 50%, AI crawler access 40%, llms.txt 10%), site health from the latest scan and mobile page speed from Google PageSpeed, with open tasks, the visibility trend and share of voice. |
+| **Tasks** | Every finding as a prioritized task (technical, content, citations, speed) with what to do, moving from Pending to In progress, In review and Completed. Each refresh adds new findings, closes the ones that are fixed and reopens any that come back. |
 | **Projects** | A wizard sets up a client from its website: it reads the site and drafts a brand profile, suggests prompts by funnel stage (top, middle, bottom) and likely competitors (direct or indirect), and lets you pick the AI engines, with everything editable before saving. Save each client once: website, brand names, competitors, location and customer questions. Choosing a client in the sidebar fills in every page and shows only that client's results. |
 | **Reports** | Branded client report: a cover page, a summary with score dials and changes since the previous report, ranked priorities with what to do, your next steps, and detailed sections. Choose the title, sections, summary or full detail, and up to 3 pages to review (remembered per client). Shared as a private link (no sign-in needed, hidden from search engines) or downloaded as a PDF. |
 | **Monitoring** | Re-checks clients daily or weekly and emails you when something gets worse: a crawler becomes blocked, pages start failing, or the readiness or visibility score drops. |
