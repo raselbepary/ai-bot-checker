@@ -16,6 +16,7 @@ The sidebar is organized the way the work is usually done: pick a client, check 
 |---|---|
 | **Dashboard** | One screen per client: AI visibility, a GEO score (page readiness 50%, AI crawler access 40%, llms.txt 10%), site health from the latest scan and mobile page speed from Google PageSpeed, with open tasks, the visibility trend and share of voice. |
 | **Content** | Briefs and drafts for the questions competitors win, optimization plans for existing pages, and briefs for better pages than the ones AI cites. Items move from Brief to Draft, Approved and Published; FAQ structured data is generated from the draft, and drafts can be sent to WordPress as unpublished posts (per-client application password, stored on the server only). |
+| **Reviews** | Google and Trustpilot ratings and recent reviews, web mentions with sentiment (news, blogs, forums) and what customers praise and complain about, through DataForSEO. Adds a review score to the dashboard and review tasks to the board. |
 | **Tasks** | Every finding as a prioritized task (technical, content, citations, speed) with what to do, moving from Pending to In progress, In review and Completed. Each refresh adds new findings, closes the ones that are fixed and reopens any that come back. |
 | **Projects** | A wizard sets up a client from its website: it reads the site and drafts a brand profile, suggests prompts by funnel stage (top, middle, bottom) and likely competitors (direct or indirect), and lets you pick the AI engines, with everything editable before saving. Save each client once: website, brand names, competitors, location and customer questions. Choosing a client in the sidebar fills in every page and shows only that client's results. |
 | **Reports** | Branded client report: a cover page, a summary with score dials and changes since the previous report, ranked priorities with what to do, your next steps, and detailed sections. Choose the title, sections, summary or full detail, and up to 3 pages to review (remembered per client). Shared as a private link (no sign-in needed, hidden from search engines) or downloaded as a PDF. |
@@ -78,6 +79,10 @@ Opens http://localhost:8765. No password is needed on localhost. The JavaScript 
 5. Set the domain and deploy. A deploy takes a few minutes because the image includes the headless browser.
 
 The Dockerfile uses `python:3.12-slim-bookworm` (Debian 12) because the browser installer does not support Debian 13 yet.
+
+## MCP connection
+
+Settings can create a private connector address (`/mcp/<secret>`, Streamable HTTP). Add it as a custom connector in Claude or ChatGPT to ask about any client: dashboard scores, the latest AI answer test, prompt rates, competitor gaps, tasks (including moving a task to another status), reviews and content. Anyone with the address can read this data; regenerate it to revoke old copies.
 
 ## Configuration
 
