@@ -22,6 +22,7 @@ Environment variables
 No extra packages needed: uses only Python's standard library.
 """
 import base64
+import datetime
 import glob
 from html import escape as _he
 from email.message import EmailMessage
@@ -4325,6 +4326,8 @@ def dash_state(pid):
     return {"snapshot": data.get("snapshot") or {}, "refreshed_at": data.get("refreshed_at", ""), "running": bool(job.get("running")),
             "error": job.get("error", ""), "visibility": vis, "trend": trend, "sov": sov, "counts": counts,
             "reviews": (load_reviews(pid).get("latest") or {}).get("summary"),
+            "traffic": {k: (load_traffic(pid).get("ga4") or {}).get(k) for k in ("ai_sessions", "ai_change", "share")} if (load_traffic(pid).get("ga4")) else None,
+            "traffic_days": load_traffic(pid).get("days"),
             "open_by_cat": {c: sum(1 for t in open_tasks if t.get("category") == c) for c in TASK_CATS},
             "top": sorted(open_tasks, key=lambda t: (TASK_PRIOS.index(t.get("priority", "medium")), t.get("created_at", "")))[:6]}, 200
 
@@ -5155,6 +5158,8 @@ MCP_TOOLS = [
                                                           status={"type": "string", "enum": list(TASK_STATUSES)}), "required": ["client", "task_id", "status"]}},
     {"name": "get_reviews", "description": "A client's latest review check: ratings, counts, sentiment, what customers praise and complain about.",
      "inputSchema": {"type": "object", "properties": _CLIENT_ARG, "required": ["client"]}},
+    {"name": "get_ai_traffic", "description": "A client's latest AI referral traffic from Google Analytics (visits from ChatGPT, Perplexity, Gemini, Copilot, Claude and others) and Search Console clicks.",
+     "inputSchema": {"type": "object", "properties": _CLIENT_ARG, "required": ["client"]}},
     {"name": "get_content", "description": "A client's content pieces (briefs and drafts) with their status.",
      "inputSchema": {"type": "object", "properties": _CLIENT_ARG, "required": ["client"]}},
 ]
@@ -5206,6 +5211,14 @@ def mcp_call(name, args):
             return {"client": p["name"], "note": "No review check yet."}
         return {"client": p["name"], "checked_at": latest.get("at"), "summary": latest.get("summary"), "themes": latest.get("themes"),
                 "web_mentions": latest.get("web"), "errors": latest.get("errors")}
+    if name == "get_ai_traffic":
+        t = load_traffic(p["id"])
+        if not t:
+            return {"client": p["name"], "note": "No traffic data yet. Link GA4 or Search Console on the AI traffic page and refresh."}
+        g = dict(t.get("ga4") or {})
+        g.pop("daily", None)
+        return {"client": p["name"], "fetched_at": t.get("fetched_at"), "days": t.get("days"), "ga4": g or None,
+                "search_console": {k: v for k, v in (t.get("gsc") or {}).items() if k != "pages"} or None, "errors": t.get("errors")}
     if name == "get_content":
         return [{"id": c["id"], "title": c["title"], "kind": c["kind"], "status": c["status"], "updated_at": c.get("updated_at"),
                  "wordpress": c.get("wp_edit")} for c in _load_content(p["id"])]
@@ -5264,6 +5277,319 @@ def set_mcp(action):
     elif action == "off":
         save_settings({"mcp_token": None})
     return settings_public(), 200
+
+
+# ---------------------------------------------------------------- AI traffic: Google Analytics 4 and Search Console
+G_AUTH_URL = os.environ.get("GOOGLE_AUTH_URL", "https://accounts.google.com/o/oauth2/v2/auth")
+G_TOKEN_URL = os.environ.get("GOOGLE_TOKEN_URL", "https://oauth2.googleapis.com/token")
+GA_ADMIN_URL = os.environ.get("GA_ADMIN_URL", "https://analyticsadmin.googleapis.com/v1beta").rstrip("/")
+GA_DATA_URL = os.environ.get("GA_DATA_URL", "https://analyticsdata.googleapis.com/v1beta").rstrip("/")
+GSC_URL = os.environ.get("GSC_URL", "https://www.googleapis.com/webmasters/v3").rstrip("/")
+G_SCOPES = "openid email https://www.googleapis.com/auth/analytics.readonly https://www.googleapis.com/auth/webmasters.readonly"
+AI_SOURCES = [("ChatGPT", r"chatgpt|openai"), ("Perplexity", r"perplexity"), ("Gemini", r"gemini|bard\.google"),
+              ("Copilot", r"copilot|edgeservices"), ("Claude", r"claude|anthropic"), ("DeepSeek", r"deepseek"), ("Grok", r"grok|x\.ai"),
+              ("Meta AI", r"meta\.ai"), ("Mistral", r"mistral"), ("You.com", r"you\.com"), ("Phind", r"phind"), ("Poe", r"poe\.com")]
+AI_REGEX = "|".join(r for _n, r in AI_SOURCES)
+QUESTION_RE = r"^(who|what|when|where|why|how|which|best|top|can|should|is|are|do|does)\b"
+_G_STATES = {}
+_G_TOKEN = {"token": None, "exp": 0}
+_G_LOCK = threading.Lock()
+_G_LAST = {"error": ""}
+
+
+def google_cfg():
+    g = load_settings().get("google") or {}
+    return {"client_id": os.environ.get("GOOGLE_CLIENT_ID") or g.get("client_id", ""),
+            "client_secret": os.environ.get("GOOGLE_CLIENT_SECRET") or g.get("client_secret", ""),
+            "refresh": g.get("refresh_token", ""), "email": g.get("email", "")}
+
+
+def google_public():
+    c = google_cfg()
+    return {"client_id": c["client_id"], "secret_set": bool(c["client_secret"]), "connected": bool(c["refresh"]),
+            "email": c["email"], "error": _G_LAST["error"]}
+
+
+def _g_save(**kw):
+    g = dict(load_settings().get("google") or {})
+    g.update(kw)
+    save_settings({"google": g})
+    with _G_LOCK:
+        _G_TOKEN.update(token=None, exp=0)
+
+
+def _g_form(url, form):
+    req = urllib.request.Request(url, data=urllib.parse.urlencode(form).encode(), method="POST",
+                                 headers={"Content-Type": "application/x-www-form-urlencoded"})
+    try:
+        return json.loads(urllib.request.urlopen(req, timeout=30).read().decode()), None
+    except urllib.error.HTTPError as e:
+        try:
+            j = json.loads(e.read().decode())
+        except Exception:
+            j = {}
+        if j.get("error") == "invalid_grant":
+            return None, "Google access was revoked or has expired. Reconnect the Google account in Settings."
+        if j.get("error") == "invalid_client":
+            return None, "Google rejected the OAuth client ID or secret. Check them in Settings."
+        return None, f"Google answered HTTP {e.code}: {j.get('error_description') or j.get('error') or ''}".strip()
+    except Exception as e:
+        return None, f"Could not reach Google: {type(e).__name__}"
+
+
+def google_token():
+    with _G_LOCK:
+        if _G_TOKEN["token"] and time.time() < _G_TOKEN["exp"] - 60:
+            return _G_TOKEN["token"], None
+    c = google_cfg()
+    if not c["refresh"]:
+        return None, "Connect a Google account in Settings first."
+    j, err = _g_form(G_TOKEN_URL, {"client_id": c["client_id"], "client_secret": c["client_secret"],
+                                   "refresh_token": c["refresh"], "grant_type": "refresh_token"})
+    if err:
+        return None, err
+    with _G_LOCK:
+        _G_TOKEN.update(token=j.get("access_token"), exp=time.time() + int(j.get("expires_in") or 3600))
+    return _G_TOKEN["token"], None
+
+
+def _g_api(url, payload=None):
+    tok, err = google_token()
+    if err:
+        return None, err
+    data = json.dumps(payload).encode() if payload is not None else None
+    req = urllib.request.Request(url, data=data, method="POST" if data is not None else "GET",
+                                 headers={"Authorization": "Bearer " + tok, "Content-Type": "application/json"})
+    try:
+        return json.loads(urllib.request.urlopen(req, timeout=60).read().decode() or "{}"), None
+    except urllib.error.HTTPError as e:
+        try:
+            msg = (json.loads(e.read().decode()).get("error") or {}).get("message", "")
+        except Exception:
+            msg = ""
+        if e.code == 403:
+            return None, f"Google refused access: {msg or 'check that the API is enabled and the account can see this property.'}"[:300]
+        return None, f"Google answered HTTP {e.code}: {msg}"[:300]
+    except Exception as e:
+        return None, f"Could not reach Google: {type(e).__name__}"
+
+
+def google_oauth_start(handler):
+    c = google_cfg()
+    if not (c["client_id"] and c["client_secret"]):
+        return handler._redirect("/#/settings")
+    state = secrets.token_urlsafe(24)
+    now = time.time()
+    for k in [k for k, v in _G_STATES.items() if v[0] < now]:
+        _G_STATES.pop(k, None)
+    redirect = f"{'https' if handler._secure() else 'http'}://{handler.headers.get('Host', '')}/oauth/google/callback"
+    _G_STATES[state] = (now + 600, redirect)
+    q = {"client_id": c["client_id"], "redirect_uri": redirect, "response_type": "code", "scope": G_SCOPES,
+         "access_type": "offline", "prompt": "consent", "include_granted_scopes": "true", "state": state}
+    return handler._redirect(G_AUTH_URL + "?" + urllib.parse.urlencode(q))
+
+
+def google_oauth_callback(handler, query):
+    q = urllib.parse.parse_qs(query)
+    state, code = (q.get("state") or [""])[0], (q.get("code") or [""])[0]
+    entry = _G_STATES.pop(state, None)
+    if not entry or entry[0] < time.time():
+        _G_LAST["error"] = "The Google sign-in expired or did not match. Try connecting again."
+    elif (q.get("error") or [""])[0]:
+        _G_LAST["error"] = f"Google sign-in was cancelled ({q['error'][0]})."
+    else:
+        c = google_cfg()
+        j, err = _g_form(G_TOKEN_URL, {"client_id": c["client_id"], "client_secret": c["client_secret"], "code": code,
+                                       "redirect_uri": entry[1], "grant_type": "authorization_code"})
+        if err:
+            _G_LAST["error"] = err
+        elif not j.get("refresh_token"):
+            _G_LAST["error"] = "Google did not return long-term access. Remove the app's access in your Google account and connect again."
+        else:
+            email = ""
+            try:
+                part = (j.get("id_token") or "").split(".")[1]
+                email = json.loads(base64.urlsafe_b64decode(part + "=" * (-len(part) % 4))).get("email", "")
+            except Exception:
+                pass
+            _g_save(refresh_token=j["refresh_token"], email=email)
+            _G_LAST["error"] = ""
+    return handler._redirect("/#/settings")
+
+
+def google_disconnect():
+    _g_save(refresh_token="", email="")
+    return settings_public(), 200
+
+
+def google_properties():
+    out, errors = {"ga4": [], "gsc": []}, []
+    token = ""
+    for _i in range(5):
+        j, err = _g_api(f"{GA_ADMIN_URL}/accountSummaries?pageSize=200" + (f"&pageToken={urllib.parse.quote(token)}" if token else ""))
+        if err:
+            errors.append("Google Analytics: " + err)
+            break
+        for acc in j.get("accountSummaries") or []:
+            for ps in acc.get("propertySummaries") or []:
+                out["ga4"].append({"id": ps.get("property"), "name": ps.get("displayName"), "account": acc.get("displayName")})
+        token = j.get("nextPageToken") or ""
+        if not token:
+            break
+    j, err = _g_api(f"{GSC_URL}/sites")
+    if err:
+        errors.append("Search Console: " + err)
+    else:
+        out["gsc"] = [{"site": s.get("siteUrl"), "permission": s.get("permissionLevel")} for s in j.get("siteEntry") or []
+                      if s.get("permissionLevel") != "siteUnverifiedUser"]
+    out["errors"] = errors
+    return out, 200
+
+
+def link_google(p):
+    pid = str(p.get("project_id", ""))
+    ga4, gsc = str(p.get("ga4_property") or "").strip(), str(p.get("gsc_site") or "").strip()[:300]
+    if ga4 and not re.match(r"^properties/\d+$", ga4):
+        return {"error": "Choose a GA4 property from the list."}, 400
+    with _PROJ_LOCK:
+        items = load_projects()
+        it = next((x for x in items if x.get("id") == pid), None)
+        if not it:
+            return {"error": "Choose a client project first."}, 400
+        it["ga4_property"], it["gsc_site"] = ga4, gsc
+        _write_projects(items)
+    return {"ok": True}, 200
+
+
+def _ga_rows(rep):
+    dims = [h["name"] for h in rep.get("dimensionHeaders") or []]
+    mets = [h["name"] for h in rep.get("metricHeaders") or []]
+    out = []
+    for r in rep.get("rows") or []:
+        d = {k: v.get("value") for k, v in zip(dims, r.get("dimensionValues") or [])}
+        for k, v in zip(mets, r.get("metricValues") or []):
+            try:
+                d[k] = float(v.get("value") or 0)
+            except ValueError:
+                d[k] = 0.0
+        out.append(d)
+    return out
+
+
+def _ai_engine(source):
+    s = (source or "").lower()
+    return next((n for n, rx in AI_SOURCES if re.search(rx, s)), "Other AI")
+
+
+def _traffic_file(pid):
+    return os.path.join(DATA_DIR, "traffic", pid + ".json")
+
+
+def load_traffic(pid):
+    if not PID_RE.match(pid or ""):
+        return {}
+    try:
+        with open(_traffic_file(pid), encoding="utf-8") as f:
+            return json.load(f)
+    except Exception:
+        return {}
+
+
+def _pct_change(cur, prev):
+    return None if not prev else round(100 * (cur - prev) / prev)
+
+
+def traffic_refresh(p):
+    pid = str(p.get("project_id", ""))
+    proj = next((x for x in load_projects() if x.get("id") == pid), None)
+    if not proj:
+        return {"error": "Choose a client project first."}, 400
+    days = 90 if str(p.get("days")) == "90" else 28
+    prop, site = proj.get("ga4_property"), proj.get("gsc_site")
+    if not prop and not site:
+        return {"error": "Link a GA4 property or a Search Console site first."}, 400
+    out = {"fetched_at": time.strftime("%Y-%m-%d %H:%M:%S"), "days": days, "ga4": None, "gsc": None, "errors": []}
+    cur = {"startDate": f"{days}daysAgo", "endDate": "yesterday"}
+    prev = {"startDate": f"{2 * days}daysAgo", "endDate": f"{days + 1}daysAgo"}
+    flt = {"filter": {"fieldName": "sessionSource", "stringFilter": {"matchType": "PARTIAL_REGEXP", "value": AI_REGEX, "caseSensitive": False}}}
+    if prop:
+        base = f"{GA_DATA_URL}/{prop}:runReport"
+        a, err = _g_api(base, {"dateRanges": [cur, prev], "dimensions": [{"name": "sessionSource"}], "dimensionFilter": flt, "limit": 250,
+                               "metrics": [{"name": "sessions"}, {"name": "engagedSessions"}, {"name": "keyEvents"}, {"name": "totalRevenue"}]})
+        if err:
+            out["errors"].append("Google Analytics: " + err)
+        else:
+            b, _e1 = _g_api(base, {"dateRanges": [cur], "dimensions": [{"name": "date"}], "metrics": [{"name": "sessions"}],
+                                   "dimensionFilter": flt, "limit": 1000})
+            c, _e2 = _g_api(base, {"dateRanges": [cur], "dimensions": [{"name": "landingPage"}], "dimensionFilter": flt, "limit": 15,
+                                   "metrics": [{"name": "sessions"}, {"name": "keyEvents"}], "orderBys": [{"metric": {"metricName": "sessions"}, "desc": True}]})
+            d, _e3 = _g_api(base, {"dateRanges": [cur, prev], "dimensions": [{"name": "sessionDefaultChannelGroup"}], "limit": 50,
+                                   "metrics": [{"name": "sessions"}, {"name": "engagedSessions"}, {"name": "keyEvents"}]})
+            eng = {}
+            for r in _ga_rows(a):
+                e = eng.setdefault(_ai_engine(r.get("sessionSource")), {"sessions": 0, "prev": 0, "engaged": 0, "key_events": 0, "revenue": 0, "sources": set()})
+                if r.get("dateRange", "date_range_0") == "date_range_0":
+                    e["sessions"] += r.get("sessions", 0)
+                    e["engaged"] += r.get("engagedSessions", 0)
+                    e["key_events"] += r.get("keyEvents", 0)
+                    e["revenue"] += r.get("totalRevenue", 0)
+                    e["sources"].add(r.get("sessionSource"))
+                else:
+                    e["prev"] += r.get("sessions", 0)
+            ai_cur = sum(e["sessions"] for e in eng.values())
+            ai_prev = sum(e["prev"] for e in eng.values())
+            ch = {"cur": {}, "prev": {}}
+            for r in _ga_rows(d or {}):
+                k = "cur" if r.get("dateRange", "date_range_0") == "date_range_0" else "prev"
+                ch[k][r.get("sessionDefaultChannelGroup")] = r
+            total_cur = sum(x.get("sessions", 0) for x in ch["cur"].values())
+            total_prev = sum(x.get("sessions", 0) for x in ch["prev"].values())
+            org = ch["cur"].get("Organic Search") or {}
+            org_prev = (ch["prev"].get("Organic Search") or {}).get("sessions", 0)
+            engaged = sum(e["engaged"] for e in eng.values())
+            out["ga4"] = {
+                "property": prop, "ai_sessions": int(ai_cur), "ai_prev": int(ai_prev), "ai_change": _pct_change(ai_cur, ai_prev),
+                "all_sessions": int(total_cur), "all_prev": int(total_prev), "share": round(100 * ai_cur / total_cur, 1) if total_cur else None,
+                "ai_engagement": round(100 * engaged / ai_cur) if ai_cur else None,
+                "organic_sessions": int(org.get("sessions", 0)), "organic_change": _pct_change(org.get("sessions", 0), org_prev),
+                "organic_engagement": round(100 * org.get("engagedSessions", 0) / org["sessions"]) if org.get("sessions") else None,
+                "key_events": int(sum(e["key_events"] for e in eng.values())), "revenue": round(sum(e["revenue"] for e in eng.values()), 2),
+                "engines": sorted([{"name": n, "sessions": int(e["sessions"]), "prev": int(e["prev"]), "change": _pct_change(e["sessions"], e["prev"]),
+                                    "engagement": round(100 * e["engaged"] / e["sessions"]) if e["sessions"] else None,
+                                    "key_events": int(e["key_events"]), "revenue": round(e["revenue"], 2),
+                                    "sources": sorted(s for s in e["sources"] if s)[:5]} for n, e in eng.items()], key=lambda x: -x["sessions"]),
+                "daily": sorted(({"date": r.get("date"), "sessions": int(r.get("sessions", 0))} for r in _ga_rows(b or {})), key=lambda x: x["date"] or ""),
+                "pages": [{"page": r.get("landingPage"), "sessions": int(r.get("sessions", 0)), "key_events": int(r.get("keyEvents", 0))} for r in _ga_rows(c or {})]}
+    if site:
+        end = datetime.date.today() - datetime.timedelta(days=3)
+        start = end - datetime.timedelta(days=days - 1)
+        pend = start - datetime.timedelta(days=1)
+        pstart = pend - datetime.timedelta(days=days - 1)
+        url = f"{GSC_URL}/sites/{urllib.parse.quote(site, safe='')}/searchAnalytics/query"
+        rng = {"startDate": start.isoformat(), "endDate": end.isoformat()}
+        tot, err = _g_api(url, dict(rng, dimensions=[]))
+        if err:
+            out["errors"].append("Search Console: " + err)
+        else:
+            ptot, _e = _g_api(url, {"startDate": pstart.isoformat(), "endDate": pend.isoformat(), "dimensions": []})
+            qs, _e = _g_api(url, dict(rng, dimensions=["query"], rowLimit=25))
+            qq, _e = _g_api(url, dict(rng, dimensions=["query"], rowLimit=25, dimensionFilterGroups=[{"filters": [
+                {"dimension": "query", "operator": "includingRegex", "expression": QUESTION_RE}]}]))
+            pg, _e = _g_api(url, dict(rng, dimensions=["page"], rowLimit=10))
+            t0 = ((tot or {}).get("rows") or [{}])[0]
+            t1 = ((ptot or {}).get("rows") or [{}])[0]
+            row = lambda r: {"key": (r.get("keys") or [""])[0], "clicks": int(r.get("clicks", 0)), "impressions": int(r.get("impressions", 0)),
+                             "ctr": round(100 * r.get("ctr", 0), 1), "position": round(r.get("position", 0), 1)}
+            out["gsc"] = {"site": site, "from": start.isoformat(), "to": end.isoformat(),
+                          "clicks": int(t0.get("clicks", 0)), "clicks_change": _pct_change(t0.get("clicks", 0), t1.get("clicks", 0)),
+                          "impressions": int(t0.get("impressions", 0)), "impressions_change": _pct_change(t0.get("impressions", 0), t1.get("impressions", 0)),
+                          "ctr": round(100 * t0.get("ctr", 0), 1), "position": round(t0.get("position", 0), 1),
+                          "queries": [row(r) for r in (qs or {}).get("rows") or []], "questions": [row(r) for r in (qq or {}).get("rows") or []],
+                          "pages": [row(r) for r in (pg or {}).get("rows") or []]}
+    os.makedirs(os.path.dirname(_traffic_file(pid)), exist_ok=True)
+    with open(_traffic_file(pid), "w", encoding="utf-8") as f:
+        json.dump(out, f)
+    return out, 200
 
 
 # ---------------------------------------------------------------- AI citations
@@ -6064,7 +6390,7 @@ def settings_public():
             "storage_ok": storage_writable(), "auth": bool(APP_PASSWORD),
             "agency_name": s.get("agency_name", ""), "agency_contact": s.get("agency_contact", ""),
             "smtp": smtp_public(), "scan_max": SCAN_MAX_PAGES, "cite_max": CITE_MAX_QUESTIONS,
-            "dataforseo": dfs_public(), "helper_model": s.get("helper_model", ""), "psi_key_set": bool(psi_key()), "mcp_token": mcp_token(),
+            "dataforseo": dfs_public(), "helper_model": s.get("helper_model", ""), "psi_key_set": bool(psi_key()), "mcp_token": mcp_token(), "google": google_public(),
             "logo": {"light": bool(brand_logo("light")[0]), "dark": bool(brand_logo("dark")[0]), "v": s.get("brand_v", 0)}}
 
 
@@ -6284,6 +6610,12 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, f.read(), "text/html; charset=utf-8", hdrs)
         if path.startswith("/mcp/"):
             return self._json({"error": "This MCP endpoint accepts POST requests (Streamable HTTP)."}, 405)
+        if path in ("/oauth/google/start", "/oauth/google/callback"):
+            if not self._authorized():
+                return self._redirect("/login")
+            if path.endswith("start"):
+                return google_oauth_start(self)
+            return google_oauth_callback(self, urllib.parse.urlsplit(self.path).query)
         if path in ("/brand/logo-light", "/brand/logo-dark"):
             data, mime = brand_logo(path.rsplit("-", 1)[1])
             if not data:
@@ -6343,6 +6675,12 @@ class Handler(BaseHTTPRequestHandler):
             self._json(job if job else {"error": "Test not found. It may have been removed."}, 200 if job else 404)
         elif path == "/api/cite/list":
             self._json(list_cites())
+        elif path == "/api/google/properties":
+            body, code = google_properties()
+            self._json(body, code)
+        elif path == "/api/traffic":
+            q = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
+            self._json(load_traffic((q.get("project") or [""])[0]))
         elif path == "/api/reviews":
             q = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
             body, code = reviews_state((q.get("project") or [""])[0])
@@ -6458,6 +6796,15 @@ class Handler(BaseHTTPRequestHandler):
                                             payload.get("text", ""), payload.get("question", ""),
                                             "fetch" if payload.get("mode") == "fetch" else "text",
                                             str(payload.get("engine", "openrouter"))))
+            if path == "/api/google/disconnect":
+                body, code = google_disconnect()
+                return self._json(body, code)
+            if path == "/api/google/link":
+                body, code = link_google(payload)
+                return self._json(body, code)
+            if path == "/api/traffic/refresh":
+                body, code = traffic_refresh(payload)
+                return self._json(body, code)
             if path == "/api/reviews/check":
                 body, code = start_reviews(payload)
                 return self._json(body, code)
@@ -6629,6 +6976,12 @@ class Handler(BaseHTTPRequestHandler):
                     elif dp.get("password"):
                         new["password"] = str(dp["password"])[:300]
                     updates["dataforseo"] = new
+                if isinstance(payload.get("google_client"), dict):
+                    gc, old = payload["google_client"], dict(load_settings().get("google") or {})
+                    old["client_id"] = _clean_str(gc.get("client_id"), 200)
+                    if gc.get("client_secret"):
+                        old["client_secret"] = str(gc["client_secret"]).strip()[:200]
+                    updates["google"] = old
                 if "psi_key" in payload:
                     updates["psi_key"] = str(payload.get("psi_key") or "").strip()[:200] or None
                 if "helper_model" in payload:
