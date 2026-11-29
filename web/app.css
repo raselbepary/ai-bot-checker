@@ -387,6 +387,13 @@ td.r-hi{background:var(--ok-bg)} td.r-mid{background:var(--warn-bg)} td.r-lo{bac
 .themes ul{margin:0;padding-left:18px;font-size:14px}
 .themes li{margin:3px 0}
 
+/* ---------------------------------------------------------------- AI traffic */
+a.btnlink{display:inline-flex;align-items:center;font-weight:600;font-size:14.5px;border:1px solid var(--accent);background:var(--accent);color:var(--accent-ink);border-radius:9px;padding:9px 16px;min-height:40px;text-decoration:none;box-shadow:var(--shadow-1)}
+a.btnlink:hover{background:var(--accent-hover);border-color:var(--accent-hover)}
+a.btnlink.off{opacity:.5;pointer-events:none}
+.scard.num .sv{margin:2px 0}
+.chg{font-weight:700;font-size:12.5px} .chg.up{color:var(--ok)} .chg.down{color:var(--bad)}
+
 /* ---------------------------------------------------------------- report options */
 .secpick label{display:flex;gap:10px;align-items:flex-start;padding:9px 0;border-bottom:1px solid var(--line-soft);font-size:14px;cursor:pointer}
 .secpick label:last-child{border-bottom:0}
