@@ -10,7 +10,7 @@ const QUESTIONS = {
   company: "What does this company do, and what concrete facts (sizes, counts, values, locations) does the page state?",
   missing: "Is any information on this page missing, contradictory, or shown as a placeholder (for example 0 values)? List it."
 };
-const PAGES = {dashboard: 'Dashboard', tasks: 'Tasks', projects: 'Projects', reports: 'Reports', monitor: 'Monitoring', bots: 'Bot view', jsgap: 'JavaScript gap', scan: 'Site scan', schema: 'Structured data', ready: 'AI readiness', access: 'AI access', logs: 'Crawler visits', llms: 'llms.txt', compare: 'Competitors', ai: 'AI test', cite: 'AI citations', settings: 'Settings'};
+const PAGES = {dashboard: 'Dashboard', tasks: 'Tasks', content: 'Content', projects: 'Projects', reports: 'Reports', monitor: 'Monitoring', bots: 'Bot view', jsgap: 'JavaScript gap', scan: 'Site scan', schema: 'Structured data', ready: 'AI readiness', access: 'AI access', logs: 'Crawler visits', llms: 'llms.txt', compare: 'Competitors', ai: 'AI test', cite: 'AI citations', settings: 'Settings'};
 let LAST = null;
 let SETTINGS = {key_source: 'none', key_hint: '', models: [], storage_ok: false, auth: false};
 
@@ -33,13 +33,14 @@ function route(){
   const p = currentPage();
   Object.keys(PAGES).forEach(k => $('#page-' + k).classList.toggle('hidden', k !== p));
   $$('.nav nav a[data-page]').forEach(a => a.dataset.page === p ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current'));
-  $('#checkbar').classList.toggle('hidden', ['dashboard', 'tasks', 'settings', 'scan', 'access', 'llms', 'cite', 'projects', 'logs', 'ready', 'jsgap', 'compare', 'reports', 'monitor'].includes(p));
+  $('#checkbar').classList.toggle('hidden', ['dashboard', 'tasks', 'content', 'settings', 'scan', 'access', 'llms', 'cite', 'projects', 'logs', 'ready', 'jsgap', 'compare', 'reports', 'monitor'].includes(p));
   const head = $('#page-' + p + ' .pagehead');
   if (head && head.nextElementSibling !== $('#checkbar')) head.after($('#checkbar'));
   if (p === 'reports') renderReportsPage();
   if (p === 'monitor') renderMonitorPage();
   if (p === 'dashboard') renderDashboard();
   if (p === 'tasks') renderTasks();
+  if (p === 'content') renderContent();
   document.title = `${PAGES[p]} – Clay Visibility Studio`;
 }
 window.addEventListener('hashchange', () => { route(); window.scrollTo(0, 0); });
@@ -894,6 +895,7 @@ function renderCite(){
   renderCiteInsights();
   renderCiteAudit();
   renderRivals();
+  renderRates();
   renderTrend();
 }
 
@@ -921,7 +923,7 @@ async function loadCiteHistory(){
     const d = await api('/api/cite/list');
     const cur = CITE ? CITE.id : '';
     const items = (d.runs || []).filter(s => belongsToProject(s.domain));
-    CITE_RUNS = items; renderTrend(); if (CITE) renderRivals();
+    CITE_RUNS = items; renderTrend(); if (CITE){ renderRivals(); renderRates(); }
     $('#citeHistory').innerHTML = (items.length ? '<option value="">Choose a test…</option>' : '<option value="">None yet</option>') + items.map(s =>
       `<option value="${esc(s.id)}" ${s.id === cur ? 'selected' : ''}>${esc(s.domain)}, ${esc((s.started_at || '').slice(0, 16))}, ${s.done} of ${s.total}${s.status === 'running' ? ' (running)' : ''}</option>`).join('');
   }catch(e){}
@@ -1053,7 +1055,7 @@ async function openLatestFor(id){
     if (p.latest.cite && p.latest.cite.id && !CITE) pollCite(p.latest.cite.id);
   }catch(e){}
 }
-$('#projectSel').onchange = () => { applyProject(activeProject(), true); if (currentPage() === 'dashboard') renderDashboard(); if (currentPage() === 'tasks') renderTasks(); };
+$('#projectSel').onchange = () => { applyProject(activeProject(), true); if (currentPage() === 'dashboard') renderDashboard(); if (currentPage() === 'tasks') renderTasks(); if (currentPage() === 'content'){ CEDIT = null; $('#cEditor').classList.add('hidden'); renderContent(); } };
 
 function renderProjects(){
   const box = $('#projList');
@@ -2511,6 +2513,7 @@ function drawBoard(){
       <div class="tt">${esc(t.title)}</div>${t.why ? `<div class="tw">${esc(t.why)}</div>` : ''}
       ${t.action ? `<div class="ta"><b>What to do:</b> ${esc(t.action)}</div>` : ''}${t.url ? `<div class="tw"><a class="links" style="margin:0" href="${esc(t.url)}" target="_blank" rel="noopener">${esc(t.url.replace(/^https?:\/\//, ''))}</a></div>` : ''}
       ${t.note ? `<div class="tn">${esc(t.note)}</div>` : ''}
+      ${(t.key || '').startsWith('gap:') && t.status !== 'completed' ? `<div class="ta"><a class="links" style="margin:0" href="#/content" data-ctopic="${esc(t.title.replace(/^Answer: “|”$/g, ''))}" data-ctask="${esc(t.key)}">Draft content for this</a></div>` : ''}
       <div class="tf"><select data-tstat="${esc(t.id)}" aria-label="Status">${Object.entries(STATUS_LABELS).map(([k, l]) => `<option value="${k}" ${k === t.status ? 'selected' : ''}>${l}</option>`).join('')}</select>
         <select data-tprio="${esc(t.id)}" aria-label="Priority">${['high', 'medium', 'low'].map(k => `<option value="${k}" ${k === t.priority ? 'selected' : ''}>${k}</option>`).join('')}</select>
         ${t.status !== 'dismissed' ? `<button class="del" data-tdel="${esc(t.id)}">${t.auto ? 'Dismiss' : 'Delete'}</button>` : ''}</div></div>`).join('')}
@@ -2521,6 +2524,7 @@ function drawBoard(){
   $$('[data-tstat]').forEach(s => s.onchange = () => upd({id: s.dataset.tstat, status: s.value}));
   $$('[data-tprio]').forEach(s => s.onchange = () => upd({id: s.dataset.tprio, priority: s.value}));
   $$('[data-tdel]').forEach(b => b.onclick = () => upd({id: b.dataset.tdel, delete: true}));
+  $$('[data-ctopic]').forEach(a => a.onclick = () => store('abvc_ctopic', JSON.stringify({topic: a.dataset.ctopic, task: a.dataset.ctask})));
 }
 ['#tFilterCat', '#tFilterPrio', '#tShowDone'].forEach(s => $(s).addEventListener('change', () => TASKS && drawBoard()));
 $('#tRefresh').onclick = dashRefresh;
@@ -2535,6 +2539,168 @@ $('#savePsi').onclick = async () => {
   if (s.error){ $('#psiNote').textContent = s.error; return; }
   $('#psiKey').value = ''; applySettings(s); $('#psiNote').textContent = 'Saved.';
 };
+
+/* ---------------------------------------------------------------- content */
+let CONTENT = null, CKIND = 'answer', CEDIT = null, CTASK = '', CONTENT_PID = '';
+const CSTATUS = {brief: 'Brief', draft: 'Draft', approved: 'Approved', published: 'Published'};
+const CKINDS = {answer: 'Answer a question', optimize: 'Optimize a page', from_url: 'From a cited page'};
+function setCKind(k){
+  CKIND = k;
+  $$('[data-ckind]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.ckind === k)));
+  $$('[data-cform]').forEach(f => f.classList.toggle('hidden', f.dataset.cform !== k));
+}
+$$('[data-ckind]').forEach(b => b.onclick = () => setCKind(b.dataset.ckind));
+async function renderContent(){
+  const p = activeProject();
+  $('#contentEmpty').classList.toggle('hidden', !!p); $('#contentMain').classList.toggle('hidden', !p);
+  if (!p) return;
+  try{ CONTENT = await api('/api/content?project=' + encodeURIComponent(p.id)); }catch(e){ $('#cStatus').textContent = 'Could not load content.'; return; }
+  if (CONTENT.error){ $('#cStatus').textContent = CONTENT.error; return; }
+  $('#cModel').innerHTML = currentModels().map(m => `<option value="${esc(m)}">${esc(m)}</option>`).join('');
+  if (SETTINGS && SETTINGS.helper_model && currentModels().includes(SETTINGS.helper_model)) $('#cModel').value = SETTINGS.helper_model;
+  const gaps = CONTENT.gaps || [];
+  $('#cGap').innerHTML = gaps.length ? '<option value="">Choose a question…</option>' + gaps.map(g => `<option value="${esc(g.question)}">${esc(g.question)}${g.named.length ? ' (AI names ' + esc(g.named.slice(0, 2).join(', ')) + ')' : ''}</option>`).join('')
+    : '<option value="">None found: run a citation test with positions on</option>';
+  $('#cGap').onchange = () => { if ($('#cGap').value) $('#cTopic').value = $('#cGap').value; };
+  const cited = CONTENT.cited || [];
+  $('#cCited').innerHTML = cited.length ? '<option value="">Choose a page…</option>' + cited.map(c => `<option value="${esc(c.url)}" data-q="${esc((c.questions || []).join('; '))}">${esc(c.url.replace(/^https?:\/\/(www\.)?/, ''))} (cited in ${c.answers})</option>`).join('')
+    : '<option value="">None found yet</option>';
+  $('#cCited').onchange = () => { if ($('#cCited').value) $('#cFromUrl').value = $('#cCited').value; };
+  if (CONTENT_PID !== p.id){ $('#cOptUrl').value = p.site; $('#cTopic').value = ''; $('#cFromUrl').value = ''; $('#cStatus').textContent = ''; CONTENT_PID = p.id; }
+  const pending = load('abvc_ctopic');
+  if (pending){ const o = JSON.parse(pending); setCKind('answer'); $('#cTopic').value = o.topic; CTASK = o.task || ''; store('abvc_ctopic', ''); }
+  drawContentList();
+  if (CEDIT){ const it = (CONTENT.items || []).find(x => x.id === CEDIT); it ? openEditor(it) : $('#cEditor').classList.add('hidden'); }
+  const wp = CONTENT.wp || {};
+  $('#wpUser').value = wp.user || ''; $('#wpUrl').value = wp.url && hostOf(wp.url) !== hostOf(p.site) ? wp.url : ''; $('#wpPass').placeholder = wp.ready ? 'Saved (enter a new one to replace it)' : 'Application password';
+  $('#wpNote').textContent = wp.ready ? `Connected as ${wp.user} to ${wp.url}.` : 'Not connected.';
+}
+function drawContentList(){
+  const items = CONTENT.items || [];
+  $('#cList').innerHTML = items.length ? `<thead><tr><th>Title</th><th>Kind</th><th>Status</th><th>Updated</th><th></th></tr></thead><tbody>${items.map(it => `<tr class="${it.id === CEDIT ? 'cur' : ''}">
+    <td><strong>${esc(it.title)}</strong>${it.wp_edit ? `<span class="sub"><a class="links" style="margin:0" href="${esc(it.wp_edit)}" target="_blank" rel="noopener">WordPress draft</a></span>` : ''}</td>
+    <td>${esc(CKINDS[it.kind] || it.kind)}</td><td><span class="chip ${it.status === 'published' ? 'ok' : it.status === 'approved' ? 'ok' : 'na'}">${esc(CSTATUS[it.status] || it.status)}</span></td>
+    <td class="num">${esc((it.updated_at || '').slice(0, 16))}</td><td><a class="links" style="margin:0" data-cedit="${esc(it.id)}">Open</a></td></tr>`).join('')}</tbody>`
+    : '<tbody><tr><td class="note">No content yet. Start with a question competitors win.</td></tr></tbody>';
+  $$('[data-cedit]').forEach(a => a.onclick = () => openEditor((CONTENT.items || []).find(x => x.id === a.dataset.cedit)));
+}
+function openEditor(it){
+  if (!it) return;
+  const same = CEDIT === it.id && !$('#cEditor').classList.contains('hidden');
+  CEDIT = it.id;
+  $('#cEditor').classList.remove('hidden');
+  $('#cEdTitle').value = it.title || ''; $('#cEdStatus').value = it.status; $('#cEdBrief').value = it.brief || ''; $('#cEdDraft').value = it.draft || '';
+  $('#cDraft').textContent = it.draft ? 'Rewrite draft from brief' : 'Write draft from brief';
+  $('#cFaq').textContent = it.faq_schema || 'Add a “Frequently asked questions” section with H3 questions to the draft to generate it.';
+  drawContentList();
+  if (same) return;
+  $('#cEdNote').textContent = it.wp_edit ? 'A WordPress draft exists for this piece.' : '';
+  $('#cEditor').scrollIntoView({block: 'start', behavior: 'smooth'});
+}
+$('#cBrief').onclick = async () => {
+  const p = activeProject(); if (!p) return;
+  const body = {project_id: p.id, kind: CKIND, model: $('#cModel').value, task_key: CKIND === 'answer' ? CTASK : ''};
+  if (CKIND === 'answer') body.topic = $('#cTopic').value.trim();
+  if (CKIND === 'optimize') body.url = $('#cOptUrl').value.trim();
+  if (CKIND === 'from_url'){ body.url = $('#cFromUrl').value.trim(); const o = $('#cCited').selectedOptions[0]; body.topic = o && o.value === body.url ? o.dataset.q || '' : ''; }
+  if (CKIND === 'answer' && !body.topic){ $('#cStatus').textContent = 'Enter the question or topic.'; return; }
+  if (CKIND !== 'answer' && !body.url){ $('#cStatus').textContent = 'Enter the page address.'; return; }
+  $('#cBrief').disabled = true; $('#cStatus').textContent = 'Writing the brief, about 30 to 60 seconds…';
+  try{
+    const r = await post('/api/content/brief', body);
+    if (r.error){ $('#cStatus').textContent = r.error; return; }
+    $('#cStatus').textContent = 'Brief ready.'; CTASK = '';
+    CEDIT = r.id; await renderContent();
+  }catch(e){ $('#cStatus').textContent = 'Could not write the brief: ' + e.message; }
+  finally{ $('#cBrief').disabled = false; }
+};
+async function saveEditor(extra){
+  const p = activeProject(); if (!p || !CEDIT) return {};
+  return post('/api/content/save', Object.assign({project_id: p.id, id: CEDIT, title: $('#cEdTitle').value, brief: $('#cEdBrief').value,
+    draft: $('#cEdDraft').value, status: $('#cEdStatus').value}, extra || {}));
+}
+$('#cSave').onclick = async () => { const r = await saveEditor(); $('#cEdNote').textContent = r.error || 'Saved.'; renderContent(); };
+$('#cEdStatus').onchange = async () => { const r = await saveEditor(); $('#cEdNote').textContent = r.error || 'Status saved.'; renderContent(); };
+$('#cDraft').onclick = async () => {
+  const p = activeProject(); if (!p || !CEDIT) return;
+  if ($('#cEdDraft').value.trim() && !confirm('Replace the current draft with a new one written from the brief?')) return;
+  $('#cDraft').disabled = true; $('#cEdNote').textContent = 'Writing the draft, about 1 to 2 minutes…';
+  try{
+    await saveEditor();
+    const r = await post('/api/content/draft', {project_id: p.id, id: CEDIT, brief: $('#cEdBrief').value, model: $('#cModel').value});
+    if (r.error){ $('#cEdNote').textContent = r.error; return; }
+    $('#cEdNote').textContent = 'Draft ready. Check every [confirm: …] before publishing.';
+    await renderContent();
+  }catch(e){ $('#cEdNote').textContent = 'Could not write the draft: ' + e.message; }
+  finally{ $('#cDraft').disabled = false; }
+};
+$('#cCopy').onclick = () => navigator.clipboard.writeText($('#cEdDraft').value).then(() => { $('#cEdNote').textContent = 'Draft copied.'; });
+$('#cDownload').onclick = () => {
+  const blob = new Blob([$('#cEdDraft').value || $('#cEdBrief').value], {type: 'text/markdown'});
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob);
+  a.download = ($('#cEdTitle').value || 'content').replace(/[^a-z0-9]+/gi, '-').replace(/^-|-$/g, '').toLowerCase().slice(0, 60) + '.md';
+  a.click(); URL.revokeObjectURL(a.href);
+};
+$('#cDelete').onclick = async () => {
+  if (!confirm('Delete this content piece?')) return;
+  await saveEditor({delete: true}); CEDIT = null; $('#cEditor').classList.add('hidden'); renderContent();
+};
+$('#cWp').onclick = async () => {
+  const p = activeProject(); if (!p || !CEDIT) return;
+  if (!(CONTENT.wp || {}).ready){ $('#cEdNote').textContent = 'Connect WordPress first (below).'; $$('#cEditor details')[1].open = true; return; }
+  if (!$('#cEdDraft').value.trim()){ $('#cEdNote').textContent = 'Write the draft first.'; return; }
+  $('#cWp').disabled = true; $('#cEdNote').textContent = 'Creating the WordPress draft…';
+  try{
+    await saveEditor();
+    const r = await post('/api/wp/publish', {project_id: p.id, id: CEDIT});
+    if (r.error){ $('#cEdNote').textContent = r.error; return; }
+    $('#cEdNote').innerHTML = `WordPress draft created. <a class="links" style="margin:0" href="${esc(r.edit)}" target="_blank" rel="noopener">Open it in WordPress</a>`;
+    renderContent();
+  }catch(e){ $('#cEdNote').textContent = 'Could not create the draft: ' + e.message; }
+  finally{ $('#cWp').disabled = false; }
+};
+$('#wpSave').onclick = async () => {
+  const p = activeProject(); if (!p) return;
+  const s = await post('/api/wp/save', {project_id: p.id, user: $('#wpUser').value, password: $('#wpPass').value, url: $('#wpUrl').value.trim()});
+  if (s.error){ $('#wpNote').textContent = s.error; return; }
+  $('#wpPass').value = '';
+  const t = await post('/api/wp/test', {project_id: p.id});
+  $('#wpNote').textContent = t.error ? t.error : `Connected as ${t.name || s.user}${(t.roles || []).length ? ' (' + t.roles.join(', ') + ')' : ''}.`;
+  if (CONTENT) CONTENT.wp = s;
+};
+$('#wpDisconnect').onclick = async () => {
+  const p = activeProject(); if (!p) return;
+  await post('/api/wp/save', {project_id: p.id, disconnect: true});
+  $('#wpNote').textContent = 'Disconnected.'; renderContent();
+};
+
+/* ---------------------------------------------------------------- visibility rate by prompt */
+let RATES = null, RATES_FOR = '';
+async function renderRates(force){
+  const d = CITE; if (!d){ $('#citeRatePanel').classList.add('hidden'); return; }
+  const key = d.domain + '|' + $('#rateRuns').value + '|' + (CITE_RUNS || []).length;
+  if (!force && key === RATES_FOR && RATES){ drawRates(); return; }
+  try{ RATES = await api(`/api/cite/rates?domain=${encodeURIComponent(d.domain)}&runs=${$('#rateRuns').value}`); RATES_FOR = key; }catch(e){ return; }
+  drawRates();
+}
+function drawRates(){
+  const r = RATES;
+  $('#citeRatePanel').classList.toggle('hidden', !r || !r.runs);
+  if (!r || !r.runs) return;
+  const pj = activeProject();
+  const stageOf = new Map(((pj && CITE && hostOf(pj.site) === CITE.domain && pj.prompts) || []).map(x => [x.text, x.stage]));
+  $('#rateNote').textContent = r.runs < 2 ? 'Only one test so far: rates become meaningful as you repeat the test (weekly monitoring does this automatically).'
+    : `How often each prompt named you across ${r.runs} tests, ${r.from} to ${r.to}. AI answers vary between runs, so a rate is more reliable than one result.`;
+  const cell = c => {
+    if (!c || !c.total) return '<td class="rate">–</td>';
+    const pct = Math.round(100 * c.named / c.total);
+    return `<td class="rate ${pct >= 60 ? 'r-hi' : pct >= 25 ? 'r-mid' : 'r-lo'}" title="Named in ${c.named} of ${c.total} answers; last: ${c.last ? 'named' : 'not named'}">${pct}%<small>${c.named} of ${c.total}</small></td>`;
+  };
+  $('#rateTable').innerHTML = `<thead><tr><th>Prompt</th>${r.engines.map(m => `<th>${esc(engineLabel(m))}</th>`).join('')}<th>Any engine</th></tr></thead><tbody>${
+    r.rows.map(row => `<tr><td>${esc(row.prompt)}${stageOf.get(row.prompt) ? `<span class="sub">${esc(STAGE_LABELS[stageOf.get(row.prompt)] || '')}</span>` : ''}</td>
+      ${r.engines.map(m => cell(row.cells[m])).join('')}${cell({named: row.named_tests, total: row.tests, last: null})}</tr>`).join('')}</tbody>`;
+}
+$('#rateRuns').onchange = () => renderRates(true);
 
 /* ---------------------------------------------------------------- start */
 async function init(){
