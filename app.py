@@ -2339,7 +2339,8 @@ def _cite_insights(j):
 
 
 REPORT_SECTIONS = [("access", "AI crawler access"), ("readiness", "AI readiness"), ("scan", "Site scan"),
-                   ("cite", "Visibility in AI answers"), ("compare", "Competitors"), ("monitor", "Monitoring history")]
+                   ("cite", "Visibility in AI answers"), ("traffic", "AI traffic"), ("reviews", "Reviews"), ("speed", "Page speed"),
+                   ("compare", "Competitors"), ("tasks", "Work plan"), ("monitor", "Monitoring history")]
 READY_ACTIONS = {
     "Clear opening paragraph": "Open the page with two or three sentences that answer its main question directly.",
     "One main heading": "Use one H1 heading that states what the page is about.",
@@ -2432,6 +2433,45 @@ def _trend_svg(points):
              f'<text x="{xs[-1]:.1f}" y="{H - 6}" text-anchor="end" font-size="10.5" fill="#71717a">{_he(points[-1][0][:10])}</text>')
     return (f'<svg class="chart" viewBox="0 0 {W} {H}" role="img" aria-label="AI visibility score over time">{grid}'
             f'<polyline points="{line}" fill="none" stroke="#e85800" stroke-width="2.5" stroke-linejoin="round"/>{dots}{dates}</svg>')
+
+
+def _chg_txt(v):
+    return "" if v is None else f"{'+' if v > 0 else ''}{v}%"
+
+
+def _rates_html(r):
+    if not r or (r.get("runs") or 0) < 2 or not r.get("rows"):
+        return ""
+    eng = r.get("engines") or []
+    head = "".join(f"<th>{_he(DFS_ENGINES.get(m, m.split('/')[-1]))}</th>" for m in eng)
+    cell = lambda c: f'<td class="num">{round(100 * c["named"] / c["total"])}%</td>' if c and c.get("total") else '<td class="num">–</td>'
+    rows = "".join(f'<tr><td>{_he(x["prompt"])}</td>{"".join(cell(x["cells"].get(m)) for m in eng)}'
+                   f'{cell({"named": x["named_tests"], "total": x["tests"]})}</tr>' for x in r["rows"][:25])
+    return (f'<h3>Visibility rate by question</h3><p class="muted">How often each question named the business across {r["runs"]} tests, '
+            f'{_he(r.get("from", ""))} to {_he(r.get("to", ""))}. AI answers vary between runs, so a rate is more reliable than one result.</p>'
+            f'<div style="overflow-x:auto"><table><thead><tr><th>Question</th>{head}<th>Any engine</th></tr></thead><tbody>{rows}</tbody></table></div>')
+
+
+def _work_plan_html(tasks, since):
+    if not tasks:
+        return '<p class="muted">No tasks yet. Refresh the dashboard to turn the checks into a work plan.</p>'
+    prio = {"high": 0, "medium": 1, "low": 2}
+    done = sorted([t for t in tasks if t["status"] == "completed" and (not since or (t.get("updated_at") or "")[:10] >= since)],
+                  key=lambda t: t.get("updated_at", ""), reverse=True)
+    doing = [t for t in tasks if t["status"] in ("in_progress", "in_review")]
+    nxt = sorted([t for t in tasks if t["status"] == "pending"], key=lambda t: (prio.get(t.get("priority"), 1), t.get("created_at", "")))
+    li = lambda t, extra="": f'<li><div class="ttl">{extra}{_he(t["title"])}</div>' + (f'<div class="why">{_he(t["why"])}</div>' if t.get("why") else "") + "</li>"
+    out = f'<p class="muted">{plural_py(len(done), "task")} completed{" since " + _he(since) if since else ""}, {len(doing)} in progress, {len(nxt)} still to do.</p>'
+    if done:
+        out += '<h3>Completed</h3><ol class="prio">' + "".join(
+            li(t, _tag("ok", "Verified fixed") + " " if t.get("auto_closed") else _tag("ok", "Done") + " ") for t in done[:15]) + "</ol>"
+    if doing:
+        out += '<h3>In progress</h3><ol class="prio">' + "".join(li(t, _tag("na", "In review" if t["status"] == "in_review" else "In progress") + " ") for t in doing[:15]) + "</ol>"
+    if nxt:
+        out += '<h3>Next up</h3><ol class="prio">' + "".join(
+            li(t, _tag("bad" if t.get("priority") == "high" else "warn" if t.get("priority") == "medium" else "na", (t.get("priority") or "medium").capitalize()) + " ")
+            for t in nxt[:10]) + "</ol>"
+    return out
 
 
 def render_report(proj, agency, contact, opts, data, prev, created_label):
@@ -2554,7 +2594,7 @@ def render_report(proj, agency, contact, opts, data, prev, created_label):
                 srows = "".join(f'<tr><td><strong>{_he(lab)}</strong></td><td class="num">{m} ({_pct(m, n)})</td><td class="num">{c} ({_pct(c, n)})</td></tr>' for lab, m, c in sov)
                 trows = "".join(f'<tr><td>{_he(h)}</td><td class="num">{c} of {n}</td><td>{_he(w)}</td></tr>' for h, c, w in top)
                 body.append(("Visibility in AI answers",
-                             _audit_html(cite) + _gaps_html(cite) +
+                             _audit_html(cite) + _gaps_html(cite) + _rates_html(data.get("rates")) +
                              f'<p class="muted">{n} answers from {len(cite.get("models") or [])} AI models with live web search, tested on '
                              f'{_he((cite.get("started_at") or "")[:10])}. Score: up to 40 points when an answer names the business, up to 40 when it '
                              'cites the site, up to 20 for positive wording.</p>'
@@ -2612,6 +2652,92 @@ def render_report(proj, agency, contact, opts, data, prev, created_label):
                 lis = "".join(f'<tr><td style="width:84px">{_tag(*kinds.get(c["kind"], ("na", c["kind"])))}</td><td>{_he(c["text"])}</td></tr>' for c in r.get("changes") or [])
                 items += f'<h3>{_he(r["at"][:16])}</h3><p class="muted">{_he(r.get("summary") or "")}</p><table><tbody>{lis}</tbody></table>'
             body.append(("Monitoring history", '<p class="muted">Automatic checks, each compared with the one before it.</p>' + items))
+
+    if "traffic" in secs:
+        tr = data.get("traffic") or {}
+        g4, gs = tr.get("ga4"), tr.get("gsc")
+        if g4:
+            metrics["ai_visits"] = g4["ai_sessions"]
+            kpis.append(_kpi("AI visits", f'{g4["ai_sessions"]:,}', f'from AI assistants, last {tr.get("days")} days',
+                             _delta(g4["ai_sessions"], pm.get("ai_visits"), pdate)))
+            if full:
+                rows = "".join(f'<tr><td>{_he(e["name"])}</td><td class="num">{e["sessions"]:,}</td><td class="num">{_he(_chg_txt(e["change"]) or ("new" if not e["prev"] else ""))}</td>'
+                               f'<td class="num">{e["key_events"]}</td></tr>' for e in g4["engines"])
+                pages = "".join(f'<tr><td>{_he(x["page"])}</td><td class="num">{x["sessions"]}</td><td class="num">{x["key_events"]}</td></tr>' for x in g4["pages"][:8])
+                share = f', {g4["share"]}% of all visits' if g4.get("share") is not None else ""
+                body.append(("AI traffic", f'<p>In the last {tr.get("days")} days AI assistants sent <strong>{g4["ai_sessions"]:,} visits</strong>{share}'
+                             f'{" (" + _chg_txt(g4["ai_change"]) + " on the period before)" if g4.get("ai_change") is not None else ""}, with '
+                             f'{g4["key_events"]} key events{(" and revenue of " + format(g4["revenue"], ",")) if g4.get("revenue") else ""}. '
+                             f'From Google Analytics, refreshed {_he((tr.get("fetched_at") or "")[:10])}; visits from apps without a referrer are counted as direct, so this is a minimum.</p>'
+                             + (f'<table><thead><tr><th>Assistant</th><th>Visits</th><th>Change</th><th>Key events</th></tr></thead><tbody>{rows}</tbody></table>' if rows else "")
+                             + (f'<h3>Pages AI sends visitors to</h3><table><thead><tr><th>Page</th><th>Visits</th><th>Key events</th></tr></thead><tbody>{pages}</tbody></table>' if pages else "")))
+        else:
+            kpis.append(_kpi("AI visits", "–", "Google Analytics not connected"))
+        if gs and full:
+            qrows = "".join(f'<tr><td>{_he(q["key"])}</td><td class="num">{q["clicks"]}</td><td class="num">{q["impressions"]:,}</td><td class="num">{q["position"]}</td></tr>'
+                            for q in (gs.get("questions") or [])[:10])
+            body.append(("Search demand", f'<p>Google Search, {_he(gs["from"])} to {_he(gs["to"])}: {gs["clicks"]:,} clicks'
+                         f'{" (" + _chg_txt(gs["clicks_change"]) + ")" if gs.get("clicks_change") is not None else ""}, {gs["impressions"]:,} impressions, '
+                         f'average position {gs["position"]}.</p>'
+                         + (f'<h3>Question-style searches</h3><p class="muted">The kind of questions people also ask AI assistants; good topics for pages that answer them.</p>'
+                            f'<table><thead><tr><th>Search</th><th>Clicks</th><th>Impressions</th><th>Position</th></tr></thead><tbody>{qrows}</tbody></table>' if qrows else "")))
+
+    if "reviews" in secs:
+        rv = data.get("reviews") or {}
+        sm = rv.get("summary") or {}
+        if sm:
+            g, tp, w, th = rv.get("google") or {}, rv.get("trustpilot") or {}, rv.get("web") or {}, rv.get("themes") or {}
+            sub = ", ".join(x for x in (f'Google {g["rating"]} ({g.get("count") or 0})' if g.get("rating") else "",
+                                        f'Trustpilot {tp["rating"]} ({tp.get("count") or 0})' if tp.get("rating") else "") if x) or "ratings"
+            if sm.get("score") is not None:
+                metrics["reviews"] = sm["score"]
+                kpis.append(_kpi("Review score", f'{sm["score"]}/100', sub, _delta(sm["score"], pm.get("reviews"), pdate), dial=_dial(sm["score"], good=85, fair=70)))
+            if g.get("rating") is not None and g["rating"] < 4.2:
+                find("high", f'The Google rating is {g["rating"]} from {g.get("count") or 0} reviews',
+                     "AI assistants favour well-rated businesses when they recommend local providers.",
+                     "Fix the issues behind recent low ratings, then ask happy customers for reviews.")
+            unrep = [i for i in g.get("items") or [] if (i.get("rating") or 5) <= 3 and not i.get("replied")]
+            if unrep:
+                find("medium", f'{plural_py(len(unrep), "negative Google review")} without a reply',
+                     "Unanswered complaints are read by customers and AI tools.", "Reply to each one publicly and offer to resolve the issue.")
+            if full:
+                lst = lambda xs: "".join(f"<li>{_he(x)}</li>" for x in xs or []) or "<li>None stood out.</li>"
+                rrows = "".join(f'<tr><td>{n}</td><td class="num">{s["rating"]}</td><td class="num">{s.get("count") or 0}</td></tr>'
+                                for n, s in (("Google", g), ("Trustpilot", tp)) if s.get("rating"))
+                webp = (f'<p>Across the web: {w["total"]:,} mentions, of which {w["positive"]:,} positive, {w["negative"]:,} negative and '
+                        f'{w["forums"]:,} in forums.</p>') if w.get("total") else ""
+                body.append(("Reviews", f'<p class="muted">Checked {_he((rv.get("at") or "")[:10])}. AI assistants read review platforms when they decide who to recommend.</p>'
+                             + (f'<table><thead><tr><th>Platform</th><th>Rating</th><th>Reviews</th></tr></thead><tbody>{rrows}</tbody></table>' if rrows else "")
+                             + (f'<h3>What customers praise</h3><ul>{lst(th.get("praise"))}</ul><h3>What they complain about</h3><ul>{lst(th.get("complaints"))}</ul>' if th else "")
+                             + webp))
+        else:
+            kpis.append(_kpi("Review score", "–", "Not checked yet"))
+
+    if "speed" in secs:
+        sp = data.get("speed") or {}
+        if sp.get("score") is not None:
+            metrics["speed"] = sp["score"]
+            kpis.append(_kpi("Page speed", f'{sp["score"]}/100', "mobile, homepage, Google PageSpeed",
+                             _delta(sp["score"], pm.get("speed"), pdate), dial=_dial(sp["score"], good=90, fair=50)))
+            tips = "; ".join(o["title"] for o in (sp.get("opportunities") or [])[:3])
+            if sp["score"] < 90:
+                find("high" if sp["score"] < 50 else "medium", f'Mobile page speed is {sp["score"]}/100',
+                     "; ".join(f"{k}: {v}" for k, v in (sp.get("metrics") or {}).items()),
+                     f"Start with: {tips}." if tips else "Compress images, defer scripts and enable caching.")
+            if full:
+                mrows = "".join(f'<tr><td>{_he(k)}</td><td class="num">{_he(v)}</td></tr>' for k, v in (sp.get("metrics") or {}).items())
+                ops = "".join(f'<li>{_he(o["title"])}{(" (" + _he(o["saving"]) + ")") if o.get("saving") else ""}</li>' for o in sp.get("opportunities") or [])
+                body.append(("Page speed", f'<p class="muted">Mobile test of the homepage by Google PageSpeed Insights.</p>'
+                             f'<table><tbody>{mrows}</tbody></table>' + (f"<h3>Biggest savings</h3><ul>{ops}</ul>" if ops else "")))
+        else:
+            kpis.append(_kpi("Page speed", "–", sp.get("error") or "Not measured"))
+
+    if "tasks" in secs:
+        ts = data.get("tasks") or []
+        done_n = sum(1 for t in ts if t["status"] == "completed" and (not pdate or (t.get("updated_at") or "")[:10] >= pdate))
+        open_n = sum(1 for t in ts if t["status"] in ("pending", "in_progress", "in_review"))
+        kpis.append(_kpi("Work completed", str(done_n), f"tasks done{' since ' + pdate if pdate else ''}, {open_n} open"))
+        body.append(("Work plan", _work_plan_html(ts, pdate)))
 
     findings.sort(key=lambda f: 0 if f[0] == "high" else 1)
     limit = 12 if full else 6
@@ -2726,6 +2852,17 @@ def build_report(p):
         data["cmpj"] = _latest_json(_cmp_dir(), lambda j: _bare_host(j.get("site", "")) == host)
     if "monitor" in secs:
         data["runs"] = _mon_state(proj["id"]).get("runs") or []
+    if "traffic" in secs:
+        data["traffic"] = load_traffic(proj["id"])
+    if "reviews" in secs:
+        data["reviews"] = load_reviews(proj["id"]).get("latest")
+    if "tasks" in secs:
+        data["tasks"] = load_tasks(proj["id"])["tasks"]
+    if "speed" in secs:
+        sp = (load_tasks(proj["id"]).get("snapshot") or {}).get("speed")
+        data["speed"] = sp if sp and sp.get("score") is not None else pagespeed(site)
+    if "cite" in secs:
+        data["rates"] = prompt_rates(host, 8)
     prev = next((r for r in list_reports(proj["id"])["reports"] if r.get("metrics")), None)
     tm = time.localtime()
     label = f"{tm.tm_mday} {time.strftime('%B %Y', tm)}"
@@ -2739,10 +2876,12 @@ def build_report(p):
     meta = {"id": rid, "project_id": proj["id"], "name": proj["name"], "site": site, "created_at": time.strftime("%Y-%m-%d %H:%M:%S"),
             "title": opts["title"], "detail": opts["detail"], "sections": secs, "metrics": metrics,
             "has": {"scan": bool(data.get("scan")), "cite": bool(data.get("cites")), "compare": bool(data.get("cmpj")),
-                    "access": bool(data.get("access")), "readiness": bool(data.get("readies"))}}
+                    "access": bool(data.get("access")), "readiness": bool(data.get("readies")),
+                    "traffic": bool((data.get("traffic") or {}).get("ga4")), "reviews": bool(data.get("reviews")),
+                    "speed": (data.get("speed") or {}).get("score") is not None, "tasks": bool(data.get("tasks"))}}
     with open(os.path.join(d, rid + ".json"), "w", encoding="utf-8") as f:
         json.dump(meta, f)
-    prefs = {"sections": secs, "detail": opts["detail"], "title": opts["title"], "next_steps": opts["next_steps"],
+    prefs = {"sections": secs, "known": keys, "detail": opts["detail"], "title": opts["title"], "next_steps": opts["next_steps"],
              "pages": [str(x).strip() for x in (p.get("pages") if isinstance(p.get("pages"), list) else str(p.get("pages") or "").split("\n")) if str(x).strip()][:3]}
     with _PROJ_LOCK:
         items = load_projects()
@@ -2911,6 +3050,9 @@ def monitor_defaults(m):
     m.setdefault("scan", True)
     m.setdefault("scan_limit", 50)
     m.setdefault("cite", False)
+    m.setdefault("dashboard", True)
+    m.setdefault("traffic", True)
+    m.setdefault("reviews", False)
     m.setdefault("emails", "")
     m.setdefault("notify", "changes")
     m.setdefault("next_run", 0)
@@ -2949,7 +3091,8 @@ def save_monitor(p, app_url):
     def upd(m):
         start = enabled and (not m["enabled"] or m["frequency"] != freq or not m["next_run"])
         m.update({"enabled": enabled, "frequency": freq, "scan": bool(p.get("scan", True)), "scan_limit": max(10, min(500, SCAN_MAX_PAGES, limit)),
-                  "cite": bool(p.get("cite")), "emails": ", ".join(emails), "notify": "always" if p.get("notify") == "always" else "changes"})
+                  "cite": bool(p.get("cite")), "dashboard": bool(p.get("dashboard", True)), "traffic": bool(p.get("traffic", True)),
+                  "reviews": bool(p.get("reviews")), "emails": ", ".join(emails), "notify": "always" if p.get("notify") == "always" else "changes"})
         if start:
             m["next_run"] = time.time() + 120
         if not enabled:
@@ -3087,7 +3230,7 @@ def run_monitor(pid):
     m = monitor_defaults(proj.get("monitor"))
     site = proj["site"]
     t0 = time.time()
-    snap, errors = {}, []
+    snap, errors, extra = {}, [], []
     try:
         MON_RUNNING[pid] = "Checking AI crawler access"
         access, code = check_access(site)
@@ -3121,15 +3264,18 @@ def run_monitor(pid):
             else:
                 errors.append(f"The site scan could not start: {res.get('error', '')}")
         if m["cite"]:
-            models = (load_settings().get("models") or [])[:3]
+            dfs_ok = dfs_public()["ready"]
+            models = [x for x in (proj.get("engines") or []) if dfs_ok or x not in DFS_ENGINES] or (load_settings().get("models") or [])[:3]
             prompts = proj.get("questions") or []
-            if not openrouter_key(None) or not models or not prompts or "." not in _bare_host(site):
-                errors.append("The citation test was skipped: it needs an OpenRouter key and models in Settings, and questions on the project.")
+            needs_or = any(x not in DFS_ENGINES for x in models)
+            if (needs_or and not openrouter_key(None)) or not models or not prompts or "." not in _bare_host(site):
+                errors.append("The citation test was skipped: it needs the client's AI engines (or models in Settings) with their API keys, and questions on the project.")
             else:
                 MON_RUNNING[pid] = "Running the citation test"
                 loc = [x.strip() for x in (proj.get("location") or "").split(",")]
                 payload = {"domain": _bare_host(site), "brands": proj.get("brands") or [], "competitors": proj.get("competitors") or [],
-                           "prompts": prompts, "models": models, "engine": "auto", "sentiment": True,
+                           "prompts": prompts, "models": models, "engine": "auto", "sentiment": True, "positions": bool(openrouter_key(None)),
+                           "language": proj.get("language") or "", "aio_location": proj.get("country") or "",
                            "location": {"city": loc[0], "region": loc[1] if len(loc) > 1 else "", "country": loc[2] if len(loc) > 2 else ""} if loc[0] else None}
                 res, code = _start_when_free(lambda: start_cite(payload))
                 if code == 200:
@@ -3140,11 +3286,52 @@ def run_monitor(pid):
                         errors.append("The citation test did not finish.")
                 else:
                     errors.append(f"The citation test could not start: {res.get('error', '')}")
+        if m.get("traffic") and (proj.get("ga4_property") or proj.get("gsc_site")) and google_public()["connected"]:
+            MON_RUNNING[pid] = "Refreshing AI traffic"
+            t, tcode = traffic_refresh({"project_id": pid, "days": load_traffic(pid).get("days") or 28})
+            if tcode != 200:
+                errors.append(f"AI traffic could not be refreshed: {t.get('error', '')}")
+            else:
+                errors.extend(t.get("errors") or [])
+                g = t.get("ga4") or {}
+                ch = g.get("ai_change")
+                if ch is not None and ch <= -25:
+                    extra.append({"kind": "worse", "text": f"AI visits fell {abs(ch)}% to {g['ai_sessions']} in the last {t['days']} days."})
+                elif ch is not None and ch >= 25:
+                    extra.append({"kind": "better", "text": f"AI visits rose {ch}% to {g['ai_sessions']} in the last {t['days']} days."})
+        if m.get("reviews") and dfs_public()["ready"]:
+            MON_RUNNING[pid] = "Checking reviews"
+            rstate = load_reviews(pid)
+            before = (rstate.get("latest") or {}).get("summary") or {}
+            REV_JOBS[pid] = {"running": True, "error": "", "step": "Starting", "started": time.time()}
+            _reviews_run(proj, rstate.get("settings") or _review_defaults(proj))
+            if REV_JOBS[pid].get("error"):
+                errors.append(REV_JOBS[pid]["error"])
+            after = (load_reviews(pid).get("latest") or {}).get("summary") or {}
+            if before.get("score") is not None and after.get("score") is not None and after["score"] != before["score"]:
+                up = after["score"] > before["score"]
+                extra.append({"kind": "better" if up else "worse", "text": f"Review score {'rose' if up else 'fell'} from {before['score']} to {after['score']}."})
+        if m.get("dashboard"):
+            MON_RUNNING[pid] = "Refreshing scores and tasks"
+            before = {t["id"]: t["status"] for t in load_tasks(pid)["tasks"]}
+            DASH_JOBS[pid] = {"running": True, "error": "", "started": time.time()}
+            _dash_refresh(proj)
+            if DASH_JOBS[pid].get("error"):
+                errors.append(DASH_JOBS[pid]["error"])
+            after_tasks = load_tasks(pid)["tasks"]
+            fixed = [t for t in after_tasks if t["status"] == "completed" and t.get("auto_closed") and before.get(t["id"]) in ("pending", "in_progress", "in_review")]
+            new_high = [t for t in after_tasks if t["id"] not in before and t.get("priority") == "high"]
+            if fixed:
+                extra.append({"kind": "better", "text": f"{plural_py(len(fixed), 'task')} verified fixed: " + "; ".join(t["title"] for t in fixed[:3]) + ("…" if len(fixed) > 3 else "")})
+            if new_high and before:
+                extra.append({"kind": "worse", "text": f"New high-priority task{'s' if len(new_high) > 1 else ''}: " + "; ".join(t["title"] for t in new_high[:3]) + ("…" if len(new_high) > 3 else "")})
+            elif after_tasks and not before:
+                extra.append({"kind": "info", "text": f"Work plan created with {plural_py(len(after_tasks), 'task')}."})
     except Exception as e:
         errors.append(f"Monitoring stopped early: {type(e).__name__}: {e}")
     st = _mon_state(pid)
     prev = st.get("snapshot") or {}
-    changes = diff_snapshots(prev, snap)
+    changes = diff_snapshots(prev, snap) + extra
     merged = dict(prev)
     merged.update(snap)
     run = {"at": time.strftime("%Y-%m-%d %H:%M:%S"), "changes": changes, "errors": errors, "summary": _summary_line(merged),
@@ -3441,6 +3628,34 @@ def render_portal(proj, viewer, preview=False):
         tiles.append(_tile("Against competitors", f"Behind on {behind}", f"of {len(CMP_ROWS)} checks, {(cmpj.get('checked_at') or '')[:10]}",
                            "ok" if not behind else "warn" if behind <= 3 else "bad"))
 
+    tr = load_traffic(proj["id"])
+    g4 = tr.get("ga4") or {}
+    if g4:
+        tiles.append(_tile("AI visits", f'{g4["ai_sessions"]:,}', f'from AI assistants, last {tr.get("days")} days'
+                           + (f', {_chg_txt(g4["ai_change"])}' if g4.get("ai_change") is not None else ""),
+                           "ok" if (g4.get("ai_change") or 0) >= 0 else "warn"))
+    rvl = (load_reviews(proj["id"]).get("latest") or {})
+    rsm = rvl.get("summary") or {}
+    if rsm.get("score") is not None:
+        tiles.append(_tile("Review score", f'{rsm["score"]}/100', ", ".join(x for x in (
+            f'Google {rsm["google_rating"]}' if rsm.get("google_rating") else "", f'Trustpilot {rsm["tp_rating"]}' if rsm.get("tp_rating") else "") if x) or "from reviews",
+            "ok" if rsm["score"] >= 85 else "warn" if rsm["score"] >= 70 else "bad"))
+    tdata = load_tasks(proj["id"])
+    spd = (tdata.get("snapshot") or {}).get("speed") or {}
+    if spd.get("score") is not None:
+        tiles.append(_tile("Page speed", f'{spd["score"]}/100', "mobile, homepage", "ok" if spd["score"] >= 90 else "warn" if spd["score"] >= 50 else "bad"))
+    tasks_all = tdata.get("tasks") or []
+    work_html = ""
+    if tasks_all:
+        last_rep = (reports[1]["created_at"][:10] if len(reports) > 1 else "")
+        work_html = "<h2>Work in progress</h2>" + _work_plan_html(tasks_all, last_rep).replace("<h3>", "<h3 style=\"font-size:15px;margin:16px 0 6px\">")
+    traffic_html = ""
+    if g4 and g4.get("engines"):
+        rows = "".join(f'<tr><td>{_he(e["name"])}</td><td class="num">{e["sessions"]:,}</td><td class="num">{_he(_chg_txt(e["change"]) or ("new" if not e["prev"] else ""))}</td></tr>'
+                       for e in g4["engines"])
+        traffic_html = (f'<h2>Visits from AI assistants</h2><p class="muted">Last {tr.get("days")} days, from Google Analytics. Visits from apps without a referrer '
+                        f'are counted as direct, so this is a minimum.</p><table><thead><tr><th>Assistant</th><th>Visits</th><th>Change</th></tr></thead><tbody>{rows}</tbody></table>')
+
     scored = [(c.get("started_at") or "", (c.get("summary") or cite_summary(c)).get("score")) for c in reversed(cites)]
     scored = [(d, s) for d, s in scored if s is not None]
     trend = ""
@@ -3482,6 +3697,8 @@ def render_portal(proj, viewer, preview=False):
 <div class="client">{_he(proj['name'])}</div><div class="meta">{_he(proj['site'])}</div></header>
 <h2 style="margin-top:8px">At a glance</h2><div class="tiles">{''.join(tiles)}</div>
 {trend}
+{traffic_html}
+{work_html}
 <h2>Reports</h2>{reports_html}
 <h2>Monitoring history</h2><p class="muted">Each automatic check is compared with the one before it.</p>{runs_html}
 <footer>Checks show what AI crawlers and assistants receive from the website at the time of each check. AI answers vary from run to run.
