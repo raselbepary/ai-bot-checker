@@ -4035,6 +4035,345 @@ def onboard_competitors(p):
     return {"competitors": out[:count]}, 200
 
 
+# ---------------------------------------------------------------- dashboard, GEO tasks, page speed
+TASK_STATUSES = ("pending", "in_progress", "in_review", "completed", "dismissed")
+TASK_CATS = ("technical", "content", "citations", "speed", "reviews")
+TASK_PRIOS = ("high", "medium", "low")
+CONTENT_LABELS = {"Clear opening paragraph", "Section headings", "Question-style headings", "Readable paragraphs", "Lists or tables",
+                  "Enough readable text", "Concrete numbers", "Author shown", "Publish or update date", "One main heading"}
+_TASK_LOCK = threading.Lock()
+DASH_JOBS = {}
+PSI_URL = os.environ.get("PAGESPEED_URL", "https://www.googleapis.com/pagespeedonline/v5/runPagespeed")
+PID_RE = re.compile(r"^[a-f0-9]{6,20}$")
+
+
+def _tasks_file(pid):
+    return os.path.join(DATA_DIR, "tasks", pid + ".json")
+
+
+def load_tasks(pid):
+    if not PID_RE.match(pid or ""):
+        return {"tasks": [], "snapshot": {}}
+    try:
+        with open(_tasks_file(pid), encoding="utf-8") as f:
+            d = json.load(f)
+        d.setdefault("tasks", [])
+        d.setdefault("snapshot", {})
+        return d
+    except Exception:
+        return {"tasks": [], "snapshot": {}}
+
+
+def _save_tasks(pid, data):
+    os.makedirs(os.path.dirname(_tasks_file(pid)), exist_ok=True)
+    tmp = _tasks_file(pid) + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(data, f)
+    os.replace(tmp, _tasks_file(pid))
+
+
+def psi_key():
+    return os.environ.get("PAGESPEED_API_KEY") or load_settings().get("psi_key", "")
+
+
+def pagespeed(url, strategy="mobile"):
+    q = {"url": url, "strategy": strategy, "category": "performance"}
+    if psi_key():
+        q["key"] = psi_key()
+    try:
+        resp = urllib.request.urlopen(urllib.request.Request(PSI_URL + "?" + urllib.parse.urlencode(q), headers={"User-Agent": CHROME_UA}), timeout=120)
+        j = json.loads(resp.read().decode("utf-8", errors="replace"))
+    except urllib.error.HTTPError as e:
+        if e.code == 429:
+            return {"error": "Google PageSpeed is busy or rate-limited. Add a free PageSpeed API key in Settings for reliable checks."}
+        return {"error": f"Google PageSpeed answered HTTP {e.code}. The page may be unreachable for Google."}
+    except Exception as e:
+        return {"error": f"Could not reach Google PageSpeed: {type(e).__name__}"}
+    lr = j.get("lighthouseResult") or {}
+    score = ((lr.get("categories") or {}).get("performance") or {}).get("score")
+    if score is None:
+        return {"error": "Google PageSpeed returned no performance score for this page."}
+    audits = lr.get("audits") or {}
+    names = {"largest-contentful-paint": "Largest contentful paint", "cumulative-layout-shift": "Layout shift",
+             "total-blocking-time": "Total blocking time", "first-contentful-paint": "First contentful paint", "speed-index": "Speed index"}
+    metrics = {label: (audits.get(k) or {}).get("displayValue") for k, label in names.items() if (audits.get(k) or {}).get("displayValue")}
+    opps = []
+    for a in audits.values():
+        det = a.get("details") or {}
+        if det.get("type") == "opportunity" and (a.get("score") is not None and a.get("score") < 0.9):
+            opps.append((det.get("overallSavingsMs") or 0, a.get("title") or "", a.get("displayValue") or ""))
+    opps.sort(key=lambda x: -x[0])
+    return {"score": int(round(score * 100)), "metrics": metrics, "strategy": strategy, "url": lr.get("finalUrl") or url,
+            "field": ((j.get("loadingExperience") or {}).get("overall_category") or ""),
+            "opportunities": [{"title": t, "saving": s} for _ms, t, s in opps[:5]]}
+
+
+def _task(key, source, title, why, action, category, priority, url=""):
+    return {"key": key[:300], "source": source, "title": title[:200], "why": why[:600], "action": action[:600],
+            "category": category, "priority": priority, "url": url[:500]}
+
+
+def _collect_findings(proj, access, readies, llms, scan, cite, psi):
+    out = []
+    server_blocked = [a for a in (access or {}).get("agents") or [] if a["verdict"] not in ("allowed", "blocked_robots")]
+    if access and len(server_blocked) >= 5 and len(server_blocked) >= 0.6 * len(access["agents"]):
+        out.append(_task("access:all", "access", "AI crawlers can't reach the site",
+                         f"{len(server_blocked)} AI crawlers got an error, a timeout or a bot challenge instead of the page. The site may be down, "
+                         "or a firewall such as Cloudflare blocks automated visitors.",
+                         "Check that the site loads, then allow verified AI crawlers in the firewall or host settings (Cloudflare: Security, Bots).",
+                         "technical", "high"))
+        access = dict(access, agents=[])
+    if access:
+        for a in access["agents"]:
+            if a["verdict"] == "blocked_robots":
+                out.append(_task(f"access:{a['token']}", "access", f"Allow {a['token']} in robots.txt",
+                                 f"{a['token']} ({a['company']}) is blocked by robots.txt, so it can't read the site. Used for: {a['purpose']}.",
+                                 "Update robots.txt; the AI access page can generate the rules.", "technical", "high"))
+            elif a["verdict"] != "allowed":
+                out.append(_task(f"access:{a['token']}", "access", f"Let {a['token']} through the firewall",
+                                 f"{a['token']} ({a['company']}) gets an error or a bot challenge instead of the page.",
+                                 f"Ask the host or Cloudflare to allow {a['token']}, for example with a rule for verified AI crawlers.", "technical", "high"))
+    for r in readies or []:
+        page = r.get("final_url") or r.get("url")
+        path = urllib.parse.urlsplit(page).path or "/"
+        for c in r.get("checks") or []:
+            if c["status"] == "pass":
+                continue
+            cat = "content" if c["label"] in CONTENT_LABELS else "technical"
+            out.append(_task(f"ready:{path}:{c['label']}", "readiness", f"{c['label']} on {path}", c.get("detail") or "",
+                             READY_ACTIONS.get(c["label"], ""), cat, "high" if c["status"] == "fail" else "medium", page))
+    if llms is not None and not llms:
+        out.append(_task("llms:missing", "llms", "Publish an llms.txt file",
+                         "There is no llms.txt file, which gives AI tools a short guide to the site's most important pages.",
+                         "Draft one on the llms.txt page and upload it to the site root.", "technical", "low"))
+    if scan:
+        res = scan.get("results") or []
+        codes = {}
+        for r in res:
+            for i in r.get("issues") or []:
+                c = codes.setdefault(i["code"], {"level": i["level"], "n": 0, "url": r.get("url", "")})
+                c["n"] += 1
+        for code, c in codes.items():
+            if c["level"] in ("error", "warning") and code != "redirect":
+                out.append(_task(f"scan:{code}", "scan", f"{SCAN_LABELS.get(code, code)}: {c['n']} of {len(res)} pages",
+                                 f"Found by the site scan on {(scan.get('started_at') or '')[:10]}, for example on {c['url']}.",
+                                 SCAN_ACTIONS.get(code, ""), "technical", "high" if c["level"] == "error" else "medium", c["url"]))
+    if cite:
+        ok = [r for r in (cite.get("results") or []) if not r.get("error") and not r.get("no_answer") and r.get("brand")]
+        brand = {"names": cite.get("brands") or [], "domain": cite.get("domain", "")}
+        stages = {x.get("text"): x.get("stage") for x in proj.get("prompts") or []}
+        byq = {}
+        for r in ok:
+            byq.setdefault(r["prompt"], []).append(r)
+        gaps = []
+        for q, rs in byq.items():
+            if any(x["brand"].get("mentioned") for x in rs):
+                continue
+            names = []
+            for x in rs:
+                for n in (x.get("entities") or []) + [c["label"].split(" (")[0] for c in x.get("competitors") or [] if c.get("mentioned")]:
+                    if not entity_pos(brand, [n]) and not any(_keys_match(_ent_key(n), _ent_key(y)) for y in names):
+                        names.append(n)
+            if names:
+                gaps.append((0 if stages.get(q) == "bottom" else 1, q, names))
+        for _o, q, names in sorted(gaps)[:15]:
+            out.append(_task(f"gap:{q.lower()}", "cite", f"Answer: “{q}”",
+                             f"AI names {', '.join(names[:3])} for this question, but not the business.",
+                             "Create or improve a page that answers this question directly; the Content page can draft it.",
+                             "content", "high" if stages.get(q) == "bottom" else "medium"))
+        _n, _sov, _top, opps = _cite_insights(cite)
+        for h, c in opps[:6]:
+            out.append(_task(f"outreach:{h}", "cite", f"Get listed or mentioned on {h}",
+                             f"AI cited {h} in {c} answers where the business was not cited.",
+                             "Pitch a listing, review or guest piece; AI citations can draft the outreach.", "citations", "medium"))
+    if psi and psi.get("score") is not None and psi["score"] < 90:
+        tips = "; ".join(o["title"] for o in (psi.get("opportunities") or [])[:3])
+        out.append(_task("speed:mobile", "speed", f"Improve mobile page speed (score {psi['score']})",
+                         "Slow pages are read less reliably by crawlers and lose visitors. " + "; ".join(f"{k}: {v}" for k, v in (psi.get("metrics") or {}).items()),
+                         f"Start with: {tips}." if tips else "Compress images, defer scripts and enable caching.",
+                         "speed", "high" if psi["score"] < 50 else "medium", psi.get("url", "")))
+    return out
+
+
+def _merge_tasks(pid, findings, ok_sources, snapshot):
+    now = time.strftime("%Y-%m-%d %H:%M:%S")
+    with _TASK_LOCK:
+        data = load_tasks(pid)
+        bykey = {t["key"]: t for t in data["tasks"] if t.get("key")}
+        seen = set()
+        for f in findings:
+            seen.add(f["key"])
+            t = bykey.get(f["key"])
+            if t:
+                t.update({k: f[k] for k in ("title", "why", "action", "url", "source")})
+                if not t.get("priority_set"):
+                    t["priority"] = f["priority"]
+                if t["status"] == "completed" and t.get("auto_closed"):
+                    t.update(status="pending", auto_closed=False, note="Detected again at the last check.", updated_at=now)
+            else:
+                data["tasks"].append(dict(f, id=secrets.token_hex(5), status="pending", auto=True, created_at=now, updated_at=now))
+        for t in data["tasks"]:
+            if (t.get("auto") and t.get("key") not in seen and t.get("source") in ok_sources
+                    and t["status"] in ("pending", "in_progress", "in_review")):
+                t.update(status="completed", auto_closed=True, note="No longer detected at the last check.", updated_at=now)
+        data["snapshot"] = snapshot
+        data["refreshed_at"] = now
+        _save_tasks(pid, data)
+
+
+def _dash_refresh(proj):
+    pid, site = proj["id"], proj["site"]
+    job = DASH_JOBS[pid]
+    try:
+        try:
+            pages = _report_pages((proj.get("report_prefs") or {}).get("pages"), site)
+        except Exception:
+            pages = [site]
+        with ThreadPoolExecutor(max_workers=6) as ex:
+            fa = ex.submit(check_access, site)
+            fl = ex.submit(check_llms, site)
+            fp = ex.submit(pagespeed, site)
+            frs = [ex.submit(_readiness, u) for u in pages]
+            access, acode = fa.result()
+            llms_res, lcode = fl.result()
+            psi = fp.result()
+            readies = [res for res, code, _t in (f.result() for f in frs) if code == 200]
+        access = access if acode == 200 else None
+        llms = any(f.get("exists") for f in (llms_res or {}).get("files") or []) if lcode == 200 else None
+        key, host = _site_key(site), _bare_host(site)
+        scan = _latest_json(_scan_dir(), lambda j: _site_key(j.get("url", "")) == key and j.get("results"))
+        cite = _latest_json(_cite_dir(), lambda j: _clean_domain(j.get("domain", "")) == host and j.get("results"))
+        ok_sources = {"llms"} if llms is not None else set()
+        if access:
+            ok_sources.add("access")
+        if readies:
+            ok_sources.add("readiness")
+        if scan:
+            ok_sources.add("scan")
+        if cite:
+            ok_sources.add("cite")
+        if psi and psi.get("score") is not None:
+            ok_sources.add("speed")
+        snap = {"at": time.strftime("%Y-%m-%d %H:%M:%S")}
+        if access:
+            agents = access["agents"]
+            snap["access"] = {"ok": sum(1 for a in agents if a["verdict"] == "allowed"), "total": len(agents)}
+        if readies:
+            snap["readiness"] = {"score": round(sum(r["score"] for r in readies) / len(readies)), "pages": len(readies)}
+        snap["llms"] = llms
+        if access and readies:
+            ap = 100 * snap["access"]["ok"] / max(1, snap["access"]["total"])
+            snap["geo"] = round(0.5 * snap["readiness"]["score"] + 0.4 * ap + (10 if llms else 0))
+        if scan:
+            res = scan.get("results") or []
+            e = sum(1 for r in res if r.get("level") == "error")
+            w = sum(1 for r in res if r.get("level") == "warning")
+            t = max(1, len(res))
+            snap["health"] = {"score": max(0, min(100, round(100 * (t - e - 0.3 * w) / t))), "errors": e, "warnings": w, "pages": len(res),
+                              "date": (scan.get("started_at") or "")[:10]}
+        snap["speed"] = psi if psi else None
+        _merge_tasks(pid, _collect_findings(proj, access, readies, llms, scan, cite, psi), ok_sources, snap)
+    except Exception as e:
+        job["error"] = f"Refresh failed: {type(e).__name__}: {e}"[:300]
+    finally:
+        job["running"] = False
+
+
+def start_dash_refresh(pid):
+    proj = next((x for x in load_projects() if x.get("id") == pid), None)
+    if not proj:
+        return {"error": "Choose a client project first."}, 400
+    if not storage_writable():
+        return {"error": f"The server cannot write to {DATA_DIR}."}, 500
+    job = DASH_JOBS.get(pid)
+    if job and job.get("running"):
+        return {"ok": True, "running": True}, 200
+    DASH_JOBS[pid] = {"running": True, "error": "", "started": time.time()}
+    threading.Thread(target=_dash_refresh, args=(proj,), daemon=True).start()
+    return {"ok": True, "running": True}, 200
+
+
+def dash_state(pid):
+    proj = next((x for x in load_projects() if x.get("id") == pid), None)
+    if not proj:
+        return {"error": "Choose a client project first."}, 400
+    data = load_tasks(pid)
+    job = DASH_JOBS.get(pid) or {}
+    host = _bare_host(proj["site"])
+    cites = []
+    for path in _json_files_newest_first(_cite_dir()):
+        try:
+            with open(path, encoding="utf-8") as f:
+                j = json.load(f)
+        except Exception:
+            continue
+        if _clean_domain(j.get("domain", "")) == host and j.get("results"):
+            cites.append(j)
+            if len(cites) >= 12:
+                break
+    vis, trend, sov = None, [], []
+    if cites:
+        s0 = cites[0].get("summary") or cite_summary(cites[0])
+        vis = {"score": s0.get("score"), "named_q": s0.get("named_q"), "questions": s0.get("questions"), "date": (cites[0].get("started_at") or "")[:10]}
+        trend = [{"date": (c.get("started_at") or "")[:10], "score": (c.get("summary") or cite_summary(c)).get("score")} for c in reversed(cites)]
+        rc = _rival_counts(cites[0])
+        sov = [{"name": f"{host} (you)", "q": rc["you"], "you": True}] + [{"name": v["name"], "q": v["q"]} for v in rc["rivals"].values()]
+        sov = sorted(sov, key=lambda x: -x["q"])[:8]
+    open_tasks = [t for t in data["tasks"] if t["status"] in ("pending", "in_progress", "in_review")]
+    counts = {s: sum(1 for t in data["tasks"] if t["status"] == s) for s in TASK_STATUSES}
+    return {"snapshot": data.get("snapshot") or {}, "refreshed_at": data.get("refreshed_at", ""), "running": bool(job.get("running")),
+            "error": job.get("error", ""), "visibility": vis, "trend": trend, "sov": sov, "counts": counts,
+            "open_by_cat": {c: sum(1 for t in open_tasks if t.get("category") == c) for c in TASK_CATS},
+            "top": sorted(open_tasks, key=lambda t: (TASK_PRIOS.index(t.get("priority", "medium")), t.get("created_at", "")))[:6]}, 200
+
+
+def update_task(p):
+    pid = str(p.get("project_id", ""))
+    if not PID_RE.match(pid):
+        return {"error": "Choose a client project first."}, 400
+    with _TASK_LOCK:
+        data = load_tasks(pid)
+        t = next((x for x in data["tasks"] if x.get("id") == str(p.get("id", ""))), None)
+        if not t:
+            return {"error": "Task not found."}, 404
+        if p.get("delete"):
+            if t.get("auto"):
+                t["status"] = "dismissed"
+            else:
+                data["tasks"] = [x for x in data["tasks"] if x is not t]
+        if p.get("status") in TASK_STATUSES:
+            t["status"] = p["status"]
+            t["auto_closed"] = False
+            t["note"] = ""
+        if p.get("priority") in TASK_PRIOS:
+            t["priority"] = p["priority"]
+            t["priority_set"] = True
+        if "notes" in p:
+            t["notes"] = _clean_str(p.get("notes"), 1000)
+        t["updated_at"] = time.strftime("%Y-%m-%d %H:%M:%S")
+        _save_tasks(pid, data)
+    return {"ok": True}, 200
+
+
+def add_task(p):
+    pid = str(p.get("project_id", ""))
+    if not any(x.get("id") == pid for x in load_projects()):
+        return {"error": "Choose a client project first."}, 400
+    title = _clean_str(p.get("title"), 200)
+    if not title:
+        return {"error": "Give the task a title."}, 400
+    now = time.strftime("%Y-%m-%d %H:%M:%S")
+    t = {"id": secrets.token_hex(5), "key": "", "source": "manual", "title": title, "why": _clean_str(p.get("why"), 600), "action": "",
+         "category": p.get("category") if p.get("category") in TASK_CATS else "content",
+         "priority": p.get("priority") if p.get("priority") in TASK_PRIOS else "medium", "url": "", "status": "pending",
+         "auto": False, "created_at": now, "updated_at": now}
+    with _TASK_LOCK:
+        data = load_tasks(pid)
+        data["tasks"].append(t)
+        _save_tasks(pid, data)
+    return t, 200
+
+
 # ---------------------------------------------------------------- AI citations
 CITES = {}
 _CITE_LOCK = threading.Lock()
@@ -4833,7 +5172,7 @@ def settings_public():
             "storage_ok": storage_writable(), "auth": bool(APP_PASSWORD),
             "agency_name": s.get("agency_name", ""), "agency_contact": s.get("agency_contact", ""),
             "smtp": smtp_public(), "scan_max": SCAN_MAX_PAGES, "cite_max": CITE_MAX_QUESTIONS,
-            "dataforseo": dfs_public(), "helper_model": s.get("helper_model", ""),
+            "dataforseo": dfs_public(), "helper_model": s.get("helper_model", ""), "psi_key_set": bool(psi_key()),
             "logo": {"light": bool(brand_logo("light")[0]), "dark": bool(brand_logo("dark")[0]), "v": s.get("brand_v", 0)}}
 
 
@@ -5110,6 +5449,13 @@ class Handler(BaseHTTPRequestHandler):
             self._json(job if job else {"error": "Test not found. It may have been removed."}, 200 if job else 404)
         elif path == "/api/cite/list":
             self._json(list_cites())
+        elif path == "/api/dash":
+            q = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
+            body, code = dash_state((q.get("project") or [""])[0])
+            self._json(body, code)
+        elif path == "/api/tasks":
+            q = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
+            self._json(load_tasks((q.get("project") or [""])[0]))
         elif path == "/api/market":
             q = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
             self._json(load_market(_clean_domain((q.get("domain") or [""])[0])))
@@ -5205,6 +5551,15 @@ class Handler(BaseHTTPRequestHandler):
                                             payload.get("text", ""), payload.get("question", ""),
                                             "fetch" if payload.get("mode") == "fetch" else "text",
                                             str(payload.get("engine", "openrouter"))))
+            if path == "/api/dash/refresh":
+                body, code = start_dash_refresh(str(payload.get("project_id", "")))
+                return self._json(body, code)
+            if path == "/api/tasks/update":
+                body, code = update_task(payload)
+                return self._json(body, code)
+            if path == "/api/tasks/add":
+                body, code = add_task(payload)
+                return self._json(body, code)
             if path == "/api/onboard/brand":
                 body, code = onboard_brand(payload)
                 return self._json(body, code)
@@ -5343,6 +5698,8 @@ class Handler(BaseHTTPRequestHandler):
                     elif dp.get("password"):
                         new["password"] = str(dp["password"])[:300]
                     updates["dataforseo"] = new
+                if "psi_key" in payload:
+                    updates["psi_key"] = str(payload.get("psi_key") or "").strip()[:200] or None
                 if "helper_model" in payload:
                     updates["helper_model"] = str(payload.get("helper_model") or "").strip()[:200] or None
                 save_settings(updates)
