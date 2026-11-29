@@ -4374,6 +4374,485 @@ def add_task(p):
     return t, 200
 
 
+# ---------------------------------------------------------------- content generation, WordPress drafts, prompt visibility rates
+CONTENT_STATUSES = ("brief", "draft", "approved", "published")
+CONTENT_KINDS = ("answer", "optimize", "from_url")
+_CONTENT_LOCK = threading.Lock()
+_WP_LOCK = threading.Lock()
+
+
+def _content_file(pid):
+    return os.path.join(DATA_DIR, "content", pid + ".json")
+
+
+def _load_content(pid):
+    if not PID_RE.match(pid or ""):
+        return []
+    try:
+        with open(_content_file(pid), encoding="utf-8") as f:
+            d = json.load(f)
+        return d if isinstance(d, list) else []
+    except Exception:
+        return []
+
+
+def _save_content(pid, items):
+    os.makedirs(os.path.dirname(_content_file(pid)), exist_ok=True)
+    tmp = _content_file(pid) + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(items, f)
+    os.replace(tmp, _content_file(pid))
+
+
+def _latest_cite_for(proj):
+    host = _bare_host(proj["site"])
+    return _latest_json(_cite_dir(), lambda j: _clean_domain(j.get("domain", "")) == host and j.get("results"))
+
+
+def _gap_questions(proj, cite):
+    if not cite:
+        return []
+    ok = [r for r in (cite.get("results") or []) if not r.get("error") and not r.get("no_answer") and r.get("brand")]
+    brand = {"names": cite.get("brands") or [], "domain": cite.get("domain", "")}
+    stages = {x.get("text"): x.get("stage") for x in proj.get("prompts") or []}
+    byq = {}
+    for r in ok:
+        byq.setdefault(r["prompt"], []).append(r)
+    out = []
+    for q, rs in byq.items():
+        if any(x["brand"].get("mentioned") for x in rs):
+            continue
+        names = []
+        for x in rs:
+            for n in (x.get("entities") or []) + [c["label"].split(" (")[0] for c in x.get("competitors") or [] if c.get("mentioned")]:
+                if not entity_pos(brand, [n]) and not any(_keys_match(_ent_key(n), _ent_key(y)) for y in names):
+                    names.append(n)
+        out.append({"question": q, "named": names[:5], "stage": stages.get(q, "")})
+    out.sort(key=lambda g: (0 if g["stage"] == "bottom" else 1, -len(g["named"])))
+    return out
+
+
+def _cited_urls(cite):
+    if not cite:
+        return []
+    own = _clean_domain(cite.get("domain", ""))
+    counts = {}
+    for r in cite.get("results") or []:
+        if r.get("error") or r.get("no_answer"):
+            continue
+        for c in r.get("citations") or []:
+            u = re.sub(r"[?#].*$", "", str(c.get("url") or ""))
+            if not u.startswith("http") or _domain_match(_host(u), own):
+                continue
+            e = counts.setdefault(u, {"url": u, "title": str(c.get("title") or "")[:160], "answers": 0, "questions": set()})
+            e["answers"] += 1
+            e["questions"].add(r.get("prompt"))
+    rows = sorted(counts.values(), key=lambda e: -e["answers"])[:25]
+    return [dict(e, questions=sorted(q for q in e["questions"] if q)[:5]) for e in rows]
+
+
+def content_state(pid):
+    proj = next((x for x in load_projects() if x.get("id") == pid), None)
+    if not proj:
+        return {"error": "Choose a client project first."}, 400
+    cite = _latest_cite_for(proj)
+    items = sorted(_load_content(pid), key=lambda x: x.get("updated_at", ""), reverse=True)
+    for it in items:
+        it["faq_schema"] = faq_schema(it.get("draft") or "")
+    return {"items": items, "gaps": _gap_questions(proj, cite), "cited": _cited_urls(cite), "wp": wp_public(pid)}, 200
+
+
+def _business_context(proj):
+    b = proj.get("brand_book") or {}
+    lines = [f"Business: {b.get('brand_name') or proj.get('name')}", f"Website: {proj['site']}"]
+    for k, label in (("industry", "Industry"), ("short_description", "What it is"), ("key_features", "What it offers"),
+                     ("detailed_description", "Details")):
+        if b.get(k):
+            lines.append(f"{label}: {b[k]}")
+    loc = proj.get("location") or ", ".join(x for x in (b.get("city"), b.get("country")) if x)
+    if loc:
+        lines.append(f"Location: {loc}")
+    return "\n".join(lines)
+
+
+def _md(txt):
+    t = (txt or "").strip()
+    t = re.sub(r"^```(?:markdown|md)?\s*\n", "", t)
+    return re.sub(r"\n```\s*$", "", t).strip()
+
+
+def content_brief(p):
+    key = openrouter_key(None)
+    if not key:
+        return {"error": "No OpenRouter API key. Save one in Settings first."}, 400
+    pid = str(p.get("project_id", ""))
+    proj = next((x for x in load_projects() if x.get("id") == pid), None)
+    if not proj:
+        return {"error": "Choose a client project first."}, 400
+    if not storage_writable():
+        return {"error": f"The server cannot write to {DATA_DIR}."}, 500
+    kind = p.get("kind") if p.get("kind") in CONTENT_KINDS else "answer"
+    model = _clean_str(p.get("model"), 200) or helper_model()
+    lang = WIZ_LANGS.get(proj.get("language") or "en", "English")
+    ctx = _business_context(proj)
+    system = ("You are a content strategist who writes for generative engine optimization: pages that AI assistants such as ChatGPT, "
+              "Gemini and Google AI Overviews understand, trust and quote. Reply in Markdown only, with no preamble.")
+    topic = _clean_str(p.get("topic"), 300)
+    url = ""
+    if kind == "answer":
+        if not topic:
+            return {"error": "Enter the question or topic."}, 400
+        cite = _latest_cite_for(proj)
+        named = next((g["named"] for g in _gap_questions(proj, cite) if g["question"] == topic), [])
+        user = (f"{ctx}\n\nTarget question: {topic}\n"
+                + (f"AI assistants currently name these firms instead of this business: {', '.join(named)}.\n" if named else "")
+                + f"\nWrite a content brief, in {lang}, for a page on this business's website that answers the target question better than any "
+                "page AI cites today. Use these sections: ## Working title; ## Main question the page answers; ## Opening answer (2 to 3 "
+                "sentences that answer the question directly, written as the page would say it); ## Outline (H2 and H3 headings, phrasing some "
+                "as the questions customers ask); ## Facts and proof to include (use only facts from the business details; mark anything that "
+                "needs confirming with [confirm]); ## FAQ (4 to 6 questions with one-line answers); ## Internal links (pages on the site to link "
+                "to); ## Structured data (schema.org types to add).")
+        title = topic
+    else:
+        try:
+            url = _normalize_url(str(p.get("url", "")))
+        except BlockedURL as e:
+            return {"error": str(e)}, 400
+        if kind == "optimize" and _bare_host(url) != _bare_host(proj["site"]):
+            return {"error": f"Choose a page on {_bare_host(proj['site'])}."}, 400
+        ptitle, pdesc, text = _page_excerpt(url, 7000)
+        if not text:
+            return {"error": "That page could not be read. It may block bots or need JavaScript."}, 400
+        if kind == "optimize":
+            checks = ""
+            rd_, code, _t = _readiness(url)
+            if code == 200:
+                checks = "\n".join(f"- {c['label']}: {c['detail']}" for c in rd_.get("checks") or [] if c["status"] != "pass")
+            user = (f"{ctx}\n\nPage to optimize: {url}\nTitle: {ptitle}\nMeta description: {pdesc}\n"
+                    + (f"AI readiness issues found on this page:\n{checks}\n" if checks else "")
+                    + f"Page text:\n<<<\n{text}\n>>>\n\nWrite an optimization plan, in {lang}, so AI assistants understand and quote this page. "
+                    "Use these sections: ## Main question this page should answer; ## New opening (2 to 3 sentences, ready to paste); "
+                    "## Changes, most important first (specific edits: headings to add or rename, sections to add, paragraphs to split, facts to "
+                    "add; quote the current text where useful); ## Facts and proof to add (only from the page or business details; mark "
+                    "anything to confirm with [confirm]); ## FAQ to add (4 to 6 questions with answers based on the page); ## Title and meta "
+                    "description; ## Structured data.")
+            title = f"Optimize: {ptitle or url}"
+        else:
+            user = (f"{ctx}\n\nAI assistants cite this page, which is not on the business's site: {url}\nTitle: {ptitle}\n"
+                    + (f"It is cited for questions such as: {topic}\n" if topic else "")
+                    + f"Its text:\n<<<\n{text}\n>>>\n\nWrite a content brief, in {lang}, for a page on the business's own site that meets "
+                    "the same reader need better and is specific to this business. Do not copy its wording or structure; use it only to "
+                    "understand what readers and AI look for. Use these sections: ## Working title; ## Main question the page answers; "
+                    "## Why AI cites the source page (what it does well); ## How our page will be better; ## Opening answer (2 to 3 sentences); "
+                    "## Outline; ## Facts and proof to include (only from the business details; mark anything to confirm with [confirm]); "
+                    "## FAQ (4 to 6 questions); ## Structured data.")
+            title = f"From cited page: {ptitle or url}"
+    txt, err = or_chat(key, model, system, user, temperature=0.4, timeout=180)
+    if err:
+        return {"error": err}, 502
+    brief = _md(txt)
+    m = re.search(r"^##\s*Working title\s*\n+\s*(.+)$", brief, re.M | re.I)
+    if m:
+        title = _clean_str(m.group(1).strip("*_# "), 200) or title
+    now = time.strftime("%Y-%m-%d %H:%M:%S")
+    item = {"id": secrets.token_hex(5), "kind": kind, "title": _clean_str(title, 200), "topic": topic, "url": url, "brief": brief[:30000],
+            "draft": "", "status": "brief", "model": model, "task_key": _clean_str(p.get("task_key"), 300), "created_at": now, "updated_at": now}
+    with _CONTENT_LOCK:
+        items = _load_content(pid)
+        items.append(item)
+        _save_content(pid, items)
+    if item["task_key"]:
+        with _TASK_LOCK:
+            data = load_tasks(pid)
+            for t in data["tasks"]:
+                if t.get("key") == item["task_key"] and t["status"] == "pending":
+                    t.update(status="in_progress", updated_at=now, note="Content brief started.")
+            _save_tasks(pid, data)
+    return dict(item, faq_schema=""), 200
+
+
+def content_draft(p):
+    key = openrouter_key(None)
+    if not key:
+        return {"error": "No OpenRouter API key. Save one in Settings first."}, 400
+    pid = str(p.get("project_id", ""))
+    proj = next((x for x in load_projects() if x.get("id") == pid), None)
+    if not proj:
+        return {"error": "Choose a client project first."}, 400
+    item = next((x for x in _load_content(pid) if x.get("id") == str(p.get("id", ""))), None)
+    if not item:
+        return {"error": "Content not found."}, 404
+    brief = str(p.get("brief") or item.get("brief") or "")[:30000]
+    model = _clean_str(p.get("model"), 200) or item.get("model") or helper_model()
+    lang = WIZ_LANGS.get(proj.get("language") or "en", "English")
+    system = ("You write web pages that rank in AI answers: clear, specific, well structured and honest. Reply in Markdown only, "
+              "with no preamble.")
+    what = "the improved version of the page, ready to replace the current text" if item.get("kind") == "optimize" else "the full page"
+    user = (f"{_business_context(proj)}\n\nBrief:\n<<<\n{brief}\n>>>\n\nWrite {what} in {lang}, following the brief. Structure: one H1 title; "
+            "an opening paragraph that answers the main question directly in 2 to 3 sentences; H2 sections (phrase some as questions); "
+            "short paragraphs, lists and a table where they help; a section headed '## Frequently asked questions' with each question as "
+            "an H3 followed by its answer. Use only facts from the brief and the business details. Where a figure, name or claim needs "
+            "checking, write it as [confirm: ...]. Do not invent statistics, awards or testimonials. Aim for 900 to 1,400 words.")
+    txt, err = or_chat(key, model, system, user, temperature=0.5, timeout=240)
+    if err:
+        return {"error": err}, 502
+    draft = _md(txt)[:60000]
+    now = time.strftime("%Y-%m-%d %H:%M:%S")
+    with _CONTENT_LOCK:
+        items = _load_content(pid)
+        for it in items:
+            if it.get("id") == item["id"]:
+                it.update(brief=brief, draft=draft, status="draft" if it.get("status") == "brief" else it.get("status"), updated_at=now)
+                m = re.search(r"^#\s+(.+)$", draft, re.M)
+                if m and it.get("kind") != "optimize":
+                    it["title"] = _clean_str(m.group(1), 200)
+                item = it
+        _save_content(pid, items)
+    return dict(item, faq_schema=faq_schema(draft)), 200
+
+
+def content_save(p):
+    pid = str(p.get("project_id", ""))
+    with _CONTENT_LOCK:
+        items = _load_content(pid)
+        it = next((x for x in items if x.get("id") == str(p.get("id", ""))), None)
+        if not it:
+            return {"error": "Content not found."}, 404
+        if p.get("delete"):
+            items = [x for x in items if x is not it]
+        else:
+            for k, n in (("title", 200), ("brief", 30000), ("draft", 60000)):
+                if k in p:
+                    it[k] = str(p.get(k) or "")[:n] if k != "title" else _clean_str(p.get(k), n)
+            if p.get("status") in CONTENT_STATUSES:
+                it["status"] = p["status"]
+            it["updated_at"] = time.strftime("%Y-%m-%d %H:%M:%S")
+        _save_content(pid, items)
+    return {"ok": True}, 200
+
+
+def faq_schema(md):
+    m = re.search(r"^##\s*(Frequently asked questions|FAQ[s]?)\s*$(.*?)(?=^##\s|\Z)", md or "", re.M | re.I | re.S)
+    if not m:
+        return ""
+    qa = re.findall(r"^###\s*(.+?)\s*$\n(.*?)(?=^###\s|\Z)", m.group(2), re.M | re.S)
+    items = []
+    for q, a in qa:
+        a = re.sub(r"\s+", " ", re.sub(r"[*_`#>]", "", a)).strip()
+        if q.strip() and a:
+            items.append({"@type": "Question", "name": q.strip().strip("*"), "acceptedAnswer": {"@type": "Answer", "text": a}})
+    if not items:
+        return ""
+    return json.dumps({"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": items}, indent=2, ensure_ascii=False)
+
+
+def _inline_md(s):
+    s = _he(s)
+    s = re.sub(r"\*\*(.+?)\*\*", r"<strong>\1</strong>", s)
+    s = re.sub(r"(?<!\*)\*(?!\s)(.+?)(?<!\s)\*(?!\*)", r"<em>\1</em>", s)
+    s = re.sub(r"`([^`]+)`", r"<code>\1</code>", s)
+    return re.sub(r"\[([^\]]+)\]\((https?://[^)\s]+|/[^)\s]*)\)", r'<a href="\2">\1</a>', s)
+
+
+def md_to_html(md):
+    out, para, lst, tbl = [], [], None, []
+
+    def flush():
+        nonlocal para, lst, tbl
+        if para:
+            out.append("<p>" + _inline_md(" ".join(para)) + "</p>")
+            para = []
+        if lst:
+            tag, rows = lst
+            out.append(f"<{tag}>" + "".join(f"<li>{_inline_md(x)}</li>" for x in rows) + f"</{tag}>")
+            lst = None
+        if tbl:
+            rows = [r for r in tbl if not re.match(r"^\|?\s*:?-{2,}", r)]
+            cells = [[c.strip() for c in r.strip().strip("|").split("|")] for r in rows]
+            if cells:
+                head = "".join(f"<th>{_inline_md(c)}</th>" for c in cells[0])
+                body = "".join("<tr>" + "".join(f"<td>{_inline_md(c)}</td>" for c in r) + "</tr>" for r in cells[1:])
+                out.append(f"<table><thead><tr>{head}</tr></thead><tbody>{body}</tbody></table>")
+            tbl = []
+
+    for line in (md or "").splitlines():
+        s = line.rstrip()
+        h = re.match(r"^(#{1,6})\s+(.*)$", s)
+        b = re.match(r"^\s*[-*+]\s+(.*)$", s)
+        n = re.match(r"^\s*\d+[.)]\s+(.*)$", s)
+        if not s.strip():
+            flush()
+        elif s.strip().startswith("|"):
+            if para or lst:
+                flush()
+            tbl.append(s)
+        elif h:
+            flush()
+            lvl = len(h.group(1))
+            out.append(f"<h{lvl}>{_inline_md(h.group(2))}</h{lvl}>")
+        elif b or n:
+            tag = "ul" if b else "ol"
+            if para or tbl or (lst and lst[0] != tag):
+                flush()
+            if not lst:
+                lst = (tag, [])
+            lst[1].append((b or n).group(1))
+        else:
+            if lst or tbl:
+                flush()
+            para.append(s.strip())
+    flush()
+    return "\n".join(out)
+
+
+# WordPress connection per client (application passwords are stored on the server only)
+def _wp_file():
+    return os.path.join(DATA_DIR, "wordpress.json")
+
+
+def _wp_all():
+    try:
+        with open(_wp_file(), encoding="utf-8") as f:
+            d = json.load(f)
+        return d if isinstance(d, dict) else {}
+    except Exception:
+        return {}
+
+
+def wp_public(pid):
+    c = _wp_all().get(pid) or {}
+    return {"user": c.get("user", ""), "url": c.get("url", ""), "ready": bool(c.get("user") and c.get("password"))}
+
+
+def wp_save(p):
+    pid = str(p.get("project_id", ""))
+    proj = next((x for x in load_projects() if x.get("id") == pid), None)
+    if not proj:
+        return {"error": "Choose a client project first."}, 400
+    try:
+        url = _normalize_url(str(p.get("url") or proj["site"]))
+    except BlockedURL as e:
+        return {"error": str(e)}, 400
+    parts = urllib.parse.urlsplit(url)
+    with _WP_LOCK:
+        d = _wp_all()
+        old = d.get(pid) or {}
+        new = {"url": f"{parts.scheme}://{parts.netloc}", "user": _clean_str(p.get("user"), 120),
+               "password": str(p.get("password") or "").strip()[:200] or old.get("password", "")}
+        if p.get("disconnect"):
+            d.pop(pid, None)
+        else:
+            d[pid] = new
+        os.makedirs(DATA_DIR, exist_ok=True)
+        tmp = _wp_file() + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(d, f)
+        try:
+            os.chmod(tmp, 0o600)
+        except Exception:
+            pass
+        os.replace(tmp, _wp_file())
+    return wp_public(pid), 200
+
+
+def _wp_call(pid, path, payload=None):
+    c = _wp_all().get(pid) or {}
+    if not (c.get("user") and c.get("password")):
+        return None, "Connect WordPress for this client first."
+    try:
+        _normalize_url(c["url"])
+    except BlockedURL as e:
+        return None, str(e)
+    auth = base64.b64encode(f"{c['user']}:{c['password']}".encode()).decode()
+    data = json.dumps(payload).encode() if payload is not None else None
+    req = urllib.request.Request(c["url"] + path, data=data, method="POST" if data else "GET",
+                                 headers={"Authorization": "Basic " + auth, "Content-Type": "application/json", "User-Agent": CHROME_UA})
+    try:
+        resp = urllib.request.urlopen(req, timeout=60)
+        return json.loads(resp.read().decode("utf-8", errors="replace")), None
+    except urllib.error.HTTPError as e:
+        if e.code in (401, 403):
+            return None, "WordPress refused the login. Check the username and application password, and that the user can create posts."
+        if e.code == 404:
+            return None, "The WordPress REST API was not found at this address. Check the site address, or whether a plugin blocks the REST API."
+        return None, f"WordPress answered HTTP {e.code}."
+    except Exception as e:
+        return None, f"Could not reach WordPress: {type(e).__name__}"
+
+
+def wp_test(p):
+    j, err = _wp_call(str(p.get("project_id", "")), "/wp-json/wp/v2/users/me?context=edit")
+    if err:
+        return {"error": err}, 400
+    return {"ok": True, "name": (j or {}).get("name", ""), "roles": (j or {}).get("roles", [])}, 200
+
+
+def wp_publish(p):
+    pid = str(p.get("project_id", ""))
+    item = next((x for x in _load_content(pid) if x.get("id") == str(p.get("id", ""))), None)
+    if not item:
+        return {"error": "Content not found."}, 404
+    if not (item.get("draft") or "").strip():
+        return {"error": "Write the draft first."}, 400
+    body = re.sub(r"^#\s+.+\n+", "", item["draft"].strip(), count=1)
+    j, err = _wp_call(pid, "/wp-json/wp/v2/posts", {"title": item.get("title") or "Draft", "content": md_to_html(body), "status": "draft"})
+    if err:
+        return {"error": err}, 400
+    link = (j or {}).get("link", "")
+    edit = f"{(_wp_all().get(pid) or {}).get('url', '')}/wp-admin/post.php?post={(j or {}).get('id')}&action=edit"
+    with _CONTENT_LOCK:
+        items = _load_content(pid)
+        for it in items:
+            if it.get("id") == item["id"]:
+                it.update(wp_id=(j or {}).get("id"), wp_link=link, wp_edit=edit, updated_at=time.strftime("%Y-%m-%d %H:%M:%S"))
+        _save_content(pid, items)
+    return {"ok": True, "id": (j or {}).get("id"), "link": link, "edit": edit}, 200
+
+
+def prompt_rates(domain, runs):
+    domain = _clean_domain(domain or "")
+    try:
+        runs = max(1, min(30, int(runs)))
+    except (TypeError, ValueError):
+        runs = 8
+    tests = []
+    for path in _json_files_newest_first(_cite_dir()):
+        try:
+            with open(path, encoding="utf-8") as f:
+                j = json.load(f)
+        except Exception:
+            continue
+        if _clean_domain(j.get("domain", "")) == domain and j.get("results") and j.get("status") != "running":
+            tests.append(j)
+            if len(tests) >= runs:
+                break
+    if not tests:
+        return {"runs": 0, "engines": [], "rows": []}
+    engines, rows = [], {}
+    for j in reversed(tests):
+        for m in j.get("models") or []:
+            if m not in engines:
+                engines.append(m)
+        for r in j.get("results") or []:
+            if r.get("error") or r.get("no_answer") or not r.get("brand"):
+                continue
+            row = rows.setdefault(r["prompt"], {"prompt": r["prompt"], "cells": {}, "tests": set(), "named_tests": set()})
+            cell = row["cells"].setdefault(r["model"], {"named": 0, "total": 0, "last": None})
+            cell["total"] += 1
+            hit = bool(r["brand"].get("mentioned"))
+            cell["named"] += 1 if hit else 0
+            cell["last"] = hit
+            row["tests"].add(j["id"])
+            if hit:
+                row["named_tests"].add(j["id"])
+    out = []
+    for row in rows.values():
+        out.append({"prompt": row["prompt"], "cells": row["cells"], "tests": len(row["tests"]), "named_tests": len(row["named_tests"])})
+    out.sort(key=lambda x: -(x["named_tests"] / max(1, x["tests"])))
+    return {"runs": len(tests), "engines": engines, "rows": out, "from": (tests[-1].get("started_at") or "")[:10],
+            "to": (tests[0].get("started_at") or "")[:10]}
+
+
 # ---------------------------------------------------------------- AI citations
 CITES = {}
 _CITE_LOCK = threading.Lock()
@@ -5449,6 +5928,13 @@ class Handler(BaseHTTPRequestHandler):
             self._json(job if job else {"error": "Test not found. It may have been removed."}, 200 if job else 404)
         elif path == "/api/cite/list":
             self._json(list_cites())
+        elif path == "/api/content":
+            q = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
+            body, code = content_state((q.get("project") or [""])[0])
+            self._json(body, code)
+        elif path == "/api/cite/rates":
+            q = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
+            self._json(prompt_rates((q.get("domain") or [""])[0], (q.get("runs") or ["8"])[0]))
         elif path == "/api/dash":
             q = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
             body, code = dash_state((q.get("project") or [""])[0])
@@ -5551,6 +6037,24 @@ class Handler(BaseHTTPRequestHandler):
                                             payload.get("text", ""), payload.get("question", ""),
                                             "fetch" if payload.get("mode") == "fetch" else "text",
                                             str(payload.get("engine", "openrouter"))))
+            if path == "/api/content/brief":
+                body, code = content_brief(payload)
+                return self._json(body, code)
+            if path == "/api/content/draft":
+                body, code = content_draft(payload)
+                return self._json(body, code)
+            if path == "/api/content/save":
+                body, code = content_save(payload)
+                return self._json(body, code)
+            if path == "/api/wp/save":
+                body, code = wp_save(payload)
+                return self._json(body, code)
+            if path == "/api/wp/test":
+                body, code = wp_test(payload)
+                return self._json(body, code)
+            if path == "/api/wp/publish":
+                body, code = wp_publish(payload)
+                return self._json(body, code)
             if path == "/api/dash/refresh":
                 body, code = start_dash_refresh(str(payload.get("project_id", "")))
                 return self._json(body, code)
