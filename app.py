@@ -5046,12 +5046,23 @@ def wp_publish(p):
     return {"ok": True, "id": (j or {}).get("id"), "link": link, "edit": edit}, 200
 
 
-def prompt_rates(domain, runs):
+def prompt_rates(domain, runs, test_id=None):
     domain = _clean_domain(domain or "")
     try:
         runs = max(1, min(30, int(runs)))
     except (TypeError, ValueError):
         runs = 8
+    only_models = only_prompts = None
+    if test_id and re.match(r"^[a-f0-9]{6,20}$", str(test_id)):
+        base = CITES.get(test_id)
+        if not base:
+            try:
+                with open(os.path.join(_cite_dir(), test_id + ".json"), encoding="utf-8") as f:
+                    base = json.load(f)
+            except Exception:
+                base = None
+        if base:
+            only_models, only_prompts = list(base.get("models") or []), set(base.get("prompts") or [])
     tests = []
     for path in _json_files_newest_first(_cite_dir()):
         try:
@@ -5065,13 +5076,15 @@ def prompt_rates(domain, runs):
                 break
     if not tests:
         return {"runs": 0, "engines": [], "rows": []}
-    engines, rows = [], {}
+    engines, rows = (list(only_models) if only_models else []), {}
     for j in reversed(tests):
         for m in j.get("models") or []:
-            if m not in engines:
+            if m not in engines and only_models is None:
                 engines.append(m)
         for r in j.get("results") or []:
             if r.get("error") or r.get("no_answer") or not r.get("brand"):
+                continue
+            if only_models is not None and (r.get("model") not in only_models or r.get("prompt") not in only_prompts):
                 continue
             row = rows.setdefault(r["prompt"], {"prompt": r["prompt"], "cells": {}, "tests": set(), "named_tests": set()})
             cell = row["cells"].setdefault(r["model"], {"named": 0, "total": 0, "last": None})
@@ -7627,7 +7640,7 @@ class Handler(BaseHTTPRequestHandler):
             self._json(body, code)
         elif path == "/api/cite/rates":
             q = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
-            self._json(prompt_rates((q.get("domain") or [""])[0], (q.get("runs") or ["8"])[0]))
+            self._json(prompt_rates((q.get("domain") or [""])[0], (q.get("runs") or ["8"])[0], (q.get("test") or [""])[0]))
         elif path == "/api/prospects":
             body, code = prospects_state()
             self._json(body, code)
