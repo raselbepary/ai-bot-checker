@@ -953,7 +953,7 @@ async function loadProjects(){
   $('#projectSel').innerHTML = '<option value="">Choose a client</option>' + PROJECTS.map(p => `<option value="${esc(p.id)}">${esc(p.name)}</option>`).join('');
   $('#projectSel').value = PROJECTS.some(p => p.id === active) ? active : '';
   $('#projNew').disabled = !PROJ_STORAGE;
-  if (!PROJ_STORAGE) $('#projStatus').textContent = 'Projects need writable storage on the server.';
+  if (!PROJ_STORAGE) $('#projStatus').textContent = 'Clients need writable storage on the server.';
   renderProjects();
   renderCtx();
   validateResults();
@@ -1073,7 +1073,7 @@ function renderProjects(){
   if (currentPage() === 'projects') renderPortfolio();
   const box = $('#projList');
   if (!PROJECTS.length){
-    box.innerHTML = '<div class="empty">No projects yet. Create one for each client, and every page will fill in for them automatically.</div>';
+    box.innerHTML = '<div class="empty">No clients yet. Add one for each client, and every page will fill in for them automatically.</div>';
     return;
   }
   const active = $('#projectSel').value;
@@ -1094,7 +1094,7 @@ function renderProjects(){
         <dt>Setup</dt><dd>${plural((p.competitors || []).length, 'competitor')}, ${plural((p.questions || []).length, 'question')}${p.location ? ', ' + esc(p.location) : ''}</dd>
       </dl>
       <div class="row actions">
-        ${p.id === active ? '<span class="chip ok">In use</span>' : `<button class="ghost" data-use="${esc(p.id)}">Use this project</button>`}
+        ${p.id === active ? '<span class="chip ok">In use</span>' : `<button class="ghost" data-use="${esc(p.id)}">Use this client</button>`}
         <a class="links" data-go="${esc(p.id)}" data-page="bots">Bot view</a>
         <a class="links" data-go="${esc(p.id)}" data-page="scan">Site scan</a>
         <a class="links" data-go="${esc(p.id)}" data-page="cite">AI citations</a>
@@ -1114,7 +1114,7 @@ function renderProjects(){
 function openProjectForm(p){
   EDITING = p || null;
   $('#projForm').classList.remove('hidden');
-  $('#projFormTitle').textContent = p ? `Edit ${p.name}` : 'New project';
+  $('#projFormTitle').textContent = p ? `Edit ${p.name}` : 'New client';
   $('#projDelete').classList.toggle('hidden', !p);
   $('#projFormNote').textContent = '';
   if (p){
@@ -1137,7 +1137,7 @@ $('#projNew').onclick = () => openWizard();
 $('#projCancel').onclick = () => { $('#projForm').classList.add('hidden'); EDITING = null; };
 $('#projSave').onclick = async () => {
   const questions = $('#pQuestions').value.split('\n').map(s => s.trim()).filter(Boolean);
-  if (!$('#pName').value.trim()){ $('#projFormNote').textContent = 'Give the project a name.'; return; }
+  if (!$('#pName').value.trim()){ $('#projFormNote').textContent = 'Give the client a name.'; return; }
   if (!$('#pSite').value.trim()){ $('#projFormNote').textContent = 'Add the website address.'; return; }
   if (questions.length > citeMax()){ $('#projFormNote').textContent = `Use up to ${citeMax()} questions.`; return; }
   $('#projSave').disabled = true;
@@ -1155,13 +1155,13 @@ $('#projSave').onclick = async () => {
   finally{ $('#projSave').disabled = false; }
 };
 $('#projDelete').onclick = async () => {
-  if (!EDITING || !confirm(`Delete the project "${EDITING.name}"? Saved scans and tests are kept.`)) return;
+  if (!EDITING || !confirm(`Delete the client "${EDITING.name}"? Saved scans, tests and reports are kept.`)) return;
   const id = EDITING.id;
   try{ await post('/api/projects/delete', {id}); }catch(e){}
   if ($('#projectSel').value === id) store('abvc_project', '');
   $('#projForm').classList.add('hidden'); EDITING = null;
   await loadProjects();
-  $('#projStatus').textContent = 'Project deleted.';
+  $('#projStatus').textContent = 'Client deleted.';
 };
 
 /* ---------------------------------------------------------------- crawler visits */
@@ -1997,7 +1997,13 @@ $('#scanLimit').addEventListener('input', () => { store('abvc_scan_limit', $('#s
 const AIO_ID = 'google/ai-overviews';
 const DFS_ENGINES = [['chatgpt/app', 'ChatGPT (app)', true], ['gemini/app', 'Gemini (app)', true], [AIO_ID, 'Google AI Overviews', true], ['google/ai-mode', 'Google AI Mode', false]];
 const isDfs = m => DFS_ENGINES.some(e => e[0] === m);
-function engineLabel(m){ const e = DFS_ENGINES.find(x => x[0] === m); return e ? e[1] : m; }
+function engineLabel(m){
+  const e = DFS_ENGINES.find(x => x[0] === m); if (e) return e[1];
+  const words = String(m).split('/').pop().split(':')[0].split(/[-_ ]+/).filter(Boolean)
+    .map(w => ['gpt', 'ai', 'r1', 'v3'].includes(w.toLowerCase()) ? w.toUpperCase() : w);
+  const out = words.join(' ') || String(m);
+  return out.charAt(0).toUpperCase() + out.slice(1);
+}
 function citeMax(){ return (SETTINGS && SETTINGS.cite_max) || 200; }
 function entKey(s){
   return String(s || '').toLowerCase().replace(/&/g, ' and ')
@@ -2062,7 +2068,7 @@ function renderCiteAudit(){
   const comps = (ok.find(r => r.competitors) || {competitors: []}).competitors.map(c => c.label);
   const peerRows = comps.map((label, i) => [label, ok.filter(r => ((r.competitors || [])[i] || {}).mentioned).length, false]);
   $('#citePeers').innerHTML = comps.length ? bars(peerRows.concat([[`${d.domain} (you)`, namedA, true]]).sort((a, b) => b[1] - a[1]))
-    : '<div class="note" style="margin:0">Add competitors to the project or the form to compare.</div>';
+    : '<div class="note" style="margin:0">Add competitors to the client or the form to compare.</div>';
 }
 
 $('#saveDfs').onclick = async () => {
@@ -2412,7 +2418,7 @@ async function wizComplete(){
   const code = (WIZ_COUNTRIES.find(c => c[0] === b.country) || [b.country, ''])[1];
   const cityParts = b.city ? b.city.split(',').map(s => s.trim()) : [];
   const loc = cityParts.length ? [cityParts[0], cityParts[1] || '', code || b.country].join(', ') : '';
-  $('#wNext').disabled = true; $('#wStatus5').textContent = 'Saving the project…';
+  $('#wNext').disabled = true; $('#wStatus5').textContent = 'Saving the client…';
   try{
     const d = await post('/api/projects/save', {id: '', name: b.brand_name.slice(0, 80), site: WIZ.site,
       brands: [b.brand_name].concat(b.other_names || []).slice(0, 10), location: loc, questions: [], competitors: [],
