@@ -141,6 +141,7 @@ details.once{margin-top:6px}
 details.once > summary{cursor:pointer;font-size:13.5px;color:var(--muted);margin-bottom:6px}
 label.fld,.fld{display:block;font-size:13.5px;font-weight:600;margin:0 0 6px;color:var(--ink)}
 .grid2{display:grid;grid-template-columns:1fr 1fr;gap:20px}
+.grid2 > *{min-width:0}
 @media (max-width:760px){.grid2{grid-template-columns:1fr}}
 .hidden{display:none !important}
 
@@ -197,7 +198,7 @@ ul.issues .where{display:block;color:var(--muted);font-size:13px;margin-top:1px}
 /* ---------------------------------------------------------------- site scan */
 .progress{height:6px;background:var(--na-bg);border-radius:99px;overflow:hidden;margin-top:12px}
 .progress div{height:100%;width:0;background:var(--brand);border-radius:99px;transition:width .3s}
-.seg{display:inline-flex;padding:3px;gap:2px;border-radius:10px;background:var(--na-bg)}
+.seg{display:inline-flex;padding:3px;gap:2px;border-radius:10px;background:var(--na-bg);max-width:100%;overflow-x:auto}
 .seg button{border:0;border-radius:8px;background:transparent;color:var(--ink-2);font-weight:550;padding:6px 14px;min-height:32px;box-shadow:none}
 .seg button:hover{background:rgba(24,24,27,.05);color:var(--ink)}
 .seg button+button{border-left:0}
