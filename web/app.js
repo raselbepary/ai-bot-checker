@@ -2719,9 +2719,9 @@ $('#wpDisconnect').onclick = async () => {
 let RATES = null, RATES_FOR = '';
 async function renderRates(force){
   const d = CITE; if (!d){ $('#citeRatePanel').classList.add('hidden'); return; }
-  const key = d.domain + '|' + $('#rateRuns').value + '|' + (CITE_RUNS || []).length;
+  const key = d.domain + '|' + d.id + '|' + $('#rateRuns').value + '|' + (CITE_RUNS || []).length;
   if (!force && key === RATES_FOR && RATES){ drawRates(); return; }
-  try{ RATES = await api(`/api/cite/rates?domain=${encodeURIComponent(d.domain)}&runs=${$('#rateRuns').value}`); RATES_FOR = key; }catch(e){ return; }
+  try{ RATES = await api(`/api/cite/rates?domain=${encodeURIComponent(d.domain)}&runs=${$('#rateRuns').value}&test=${encodeURIComponent(d.id || '')}`); RATES_FOR = key; }catch(e){ return; }
   drawRates();
 }
 function drawRates(){
@@ -2731,7 +2731,7 @@ function drawRates(){
   const pj = activeProject();
   const stageOf = new Map(((pj && CITE && hostOf(pj.site) === CITE.domain && pj.prompts) || []).map(x => [x.text, x.stage]));
   $('#rateNote').textContent = r.runs < 2 ? 'Only one test so far: rates become meaningful as you repeat the test (weekly monitoring does this automatically).'
-    : `How often each prompt named you across ${r.runs} tests, ${r.from} to ${r.to}. AI answers vary between runs, so a rate is more reliable than one result.`;
+    : `How often each question in this test named you, on this test's ${plural(r.engines.length, 'engine')}, across the last ${r.runs} tests (${r.from} to ${r.to}). AI answers vary between runs, so a rate is more reliable than one result.`;
   const cell = c => {
     if (!c || !c.total) return '<td class="rate">–</td>';
     const pct = Math.round(100 * c.named / c.total);
