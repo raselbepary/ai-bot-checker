@@ -104,6 +104,7 @@ Settings can create a private connector address (`/mcp/<secret>`, Streamable HTT
 | `CITE_PARALLEL` | `6` | How many AI answers are fetched at the same time |
 | `DATAFORSEO_LOGIN`, `DATAFORSEO_PASSWORD` | none | Optional DataForSEO login for the ChatGPT and Gemini apps and Google AI Overviews and AI Mode (it can also be saved in Settings) |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | none | Optional Google OAuth client for GA4 and Search Console (it can also be saved in Settings) |
+| `ENGINE_RETRIES` | `3` | Tries per AI answer when an engine fails for a temporary reason (timeouts, busy servers, empty answers); 1 to 5 |
 | `SCAN_MAX_PAGES` | `2000` | Most pages one site scan may check (up to 10000). Larger scans take longer and use more storage. |
 | `CHROME_PATH` | auto-detected | Path to a Chromium headless shell, if it is not in the default location |
 | `ALLOW_PRIVATE_URLS` | off | `1` allows checking private or internal addresses (local testing only) |
