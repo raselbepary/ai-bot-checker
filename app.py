@@ -1401,10 +1401,10 @@ def projects_with_latest():
 
 def save_project(p):
     if not storage_writable():
-        return {"error": f"The server cannot write to {DATA_DIR}, so projects can't be saved."}, 500
+        return {"error": f"The server cannot write to {DATA_DIR}, so clients can't be saved."}, 500
     name = str(p.get("name", "")).strip()[:80]
     if not name:
-        return {"error": "Give the project a name."}, 400
+        return {"error": "Give the client a name."}, 400
     try:
         site = _normalize_url(str(p.get("site", "")))
     except BlockedURL as e:
@@ -1465,7 +1465,7 @@ def save_project(p):
             out = existing
         else:
             if len(items) >= 200:
-                return {"error": "You have reached the limit of 200 projects."}, 400
+                return {"error": "You have reached the limit of 200 clients."}, 400
             out = dict(data, id=secrets.token_hex(5), created_at=now)
             items.append(out)
         items.sort(key=lambda x: x.get("name", "").lower())
@@ -2833,7 +2833,7 @@ def build_report(p):
         return {"error": f"The server cannot write to {DATA_DIR}, so reports can't be saved."}, 500
     proj = next((x for x in load_projects() if x.get("id") == str(p.get("project_id", ""))), None)
     if not proj:
-        return {"error": "Choose a client project first."}, 400
+        return {"error": "Choose a client first."}, 400
     site = proj["site"]
     keys = [k for k, _l in REPORT_SECTIONS]
     wanted = p.get("sections")
@@ -3103,7 +3103,7 @@ def save_monitor(p, app_url):
     if not storage_writable():
         return {"error": f"The server cannot write to {DATA_DIR}."}, 500
     if not any(x.get("id") == pid for x in load_projects()):
-        return {"error": "Choose a client project first."}, 400
+        return {"error": "Choose a client first."}, 400
     emails = parse_emails(p.get("emails"))
     enabled = bool(p.get("enabled"))
     if enabled and not emails:
@@ -3295,7 +3295,7 @@ def run_monitor(pid):
             prompts = proj.get("questions") or []
             needs_or = any(x not in DFS_ENGINES for x in models)
             if (needs_or and not openrouter_key(None)) or not models or not prompts or "." not in _bare_host(site):
-                errors.append("The citation test was skipped: it needs the client's AI engines (or models in Settings) with their API keys, and questions on the project.")
+                errors.append("The citation test was skipped: it needs the client's AI engines (or models in Settings) with their API keys, and questions on the client.")
             else:
                 MON_RUNNING[pid] = "Running the citation test"
                 loc = [x.strip() for x in (proj.get("location") or "").split(",")]
@@ -3421,7 +3421,7 @@ def monitor_overview():
 
 def run_monitor_now(pid):
     if not any(x.get("id") == pid for x in load_projects()):
-        return {"error": "Choose a client project first."}, 400
+        return {"error": "Choose a client first."}, 400
     if pid in MON_RUNNING:
         return {"error": "A check is already running for this client."}, 409
     MON_RUNNING[pid] = "Starting"
@@ -3500,7 +3500,7 @@ def add_portal_user(p):
         return {"error": f"The server cannot write to {DATA_DIR}."}, 500
     pid = str(p.get("project_id", ""))
     if not any(x.get("id") == pid for x in load_projects()):
-        return {"error": "Choose a client project first."}, 400
+        return {"error": "Choose a client first."}, 400
     email = str(p.get("email", "")).strip().lower()[:200]
     name = str(p.get("name", "")).strip()[:80] or email
     if not EMAIL_RE.match(email):
@@ -4558,7 +4558,7 @@ def _dash_refresh(proj):
 def start_dash_refresh(pid):
     proj = next((x for x in load_projects() if x.get("id") == pid), None)
     if not proj:
-        return {"error": "Choose a client project first."}, 400
+        return {"error": "Choose a client first."}, 400
     if not storage_writable():
         return {"error": f"The server cannot write to {DATA_DIR}."}, 500
     job = DASH_JOBS.get(pid)
@@ -4572,7 +4572,7 @@ def start_dash_refresh(pid):
 def dash_state(pid):
     proj = next((x for x in load_projects() if x.get("id") == pid), None)
     if not proj:
-        return {"error": "Choose a client project first."}, 400
+        return {"error": "Choose a client first."}, 400
     data = load_tasks(pid)
     job = DASH_JOBS.get(pid) or {}
     host = _bare_host(proj["site"])
@@ -4609,7 +4609,7 @@ def dash_state(pid):
 def update_task(p):
     pid = str(p.get("project_id", ""))
     if not PID_RE.match(pid):
-        return {"error": "Choose a client project first."}, 400
+        return {"error": "Choose a client first."}, 400
     with _TASK_LOCK:
         data = load_tasks(pid)
         t = next((x for x in data["tasks"] if x.get("id") == str(p.get("id", ""))), None)
@@ -4637,7 +4637,7 @@ def update_task(p):
 def add_task(p):
     pid = str(p.get("project_id", ""))
     if not any(x.get("id") == pid for x in load_projects()):
-        return {"error": "Choose a client project first."}, 400
+        return {"error": "Choose a client first."}, 400
     title = _clean_str(p.get("title"), 200)
     if not title:
         return {"error": "Give the task a title."}, 400
@@ -4733,7 +4733,7 @@ def _cited_urls(cite):
 def content_state(pid):
     proj = next((x for x in load_projects() if x.get("id") == pid), None)
     if not proj:
-        return {"error": "Choose a client project first."}, 400
+        return {"error": "Choose a client first."}, 400
     cite = _latest_cite_for(proj)
     items = sorted(_load_content(pid), key=lambda x: x.get("updated_at", ""), reverse=True)
     for it in items:
@@ -4767,7 +4767,7 @@ def content_brief(p):
     pid = str(p.get("project_id", ""))
     proj = next((x for x in load_projects() if x.get("id") == pid), None)
     if not proj:
-        return {"error": "Choose a client project first."}, 400
+        return {"error": "Choose a client first."}, 400
     if not storage_writable():
         return {"error": f"The server cannot write to {DATA_DIR}."}, 500
     kind = p.get("kind") if p.get("kind") in CONTENT_KINDS else "answer"
@@ -4857,7 +4857,7 @@ def content_draft(p):
     pid = str(p.get("project_id", ""))
     proj = next((x for x in load_projects() if x.get("id") == pid), None)
     if not proj:
-        return {"error": "Choose a client project first."}, 400
+        return {"error": "Choose a client first."}, 400
     item = next((x for x in _load_content(pid) if x.get("id") == str(p.get("id", ""))), None)
     if not item:
         return {"error": "Content not found."}, 404
@@ -5007,7 +5007,7 @@ def wp_save(p):
     pid = str(p.get("project_id", ""))
     proj = next((x for x in load_projects() if x.get("id") == pid), None)
     if not proj:
-        return {"error": "Choose a client project first."}, 400
+        return {"error": "Choose a client first."}, 400
     try:
         url = _normalize_url(str(p.get("url") or proj["site"]))
     except BlockedURL as e:
@@ -5379,7 +5379,7 @@ def start_reviews(p):
     pid = str(p.get("project_id", ""))
     proj = next((x for x in load_projects() if x.get("id") == pid), None)
     if not proj:
-        return {"error": "Choose a client project first."}, 400
+        return {"error": "Choose a client first."}, 400
     if not dfs_public()["ready"]:
         return {"error": "Review tracking needs a DataForSEO login. Add it in Settings."}, 400
     if (REV_JOBS.get(pid) or {}).get("running"):
@@ -5401,7 +5401,7 @@ def start_reviews(p):
 def reviews_state(pid):
     proj = next((x for x in load_projects() if x.get("id") == pid), None)
     if not proj:
-        return {"error": "Choose a client project first."}, 400
+        return {"error": "Choose a client first."}, 400
     d = load_reviews(pid)
     job = REV_JOBS.get(pid) or {}
     return {"settings": d.get("settings") or _review_defaults(proj), "latest": d.get("latest"), "history": d.get("history") or [],
@@ -5432,7 +5432,7 @@ def _find_client(name):
 
 _CLIENT_ARG = {"client": {"type": "string", "description": "Client name, website or id (see list_clients)"}}
 MCP_TOOLS = [
-    {"name": "list_clients", "description": "List the agency's client projects with their websites.", "inputSchema": {"type": "object", "properties": {}}},
+    {"name": "list_clients", "description": "List the agency's clients with their websites.", "inputSchema": {"type": "object", "properties": {}}},
     {"name": "get_dashboard", "description": "A client's scores (AI visibility, GEO score, site health, page speed, reviews), open task counts and top tasks.",
      "inputSchema": {"type": "object", "properties": _CLIENT_ARG, "required": ["client"]}},
     {"name": "get_visibility", "description": "Latest AI answer test for a client: questions named on, top-3 placements, results per engine, who AI names instead, and the questions competitors win.",
@@ -5743,7 +5743,7 @@ def link_google(p):
         items = load_projects()
         it = next((x for x in items if x.get("id") == pid), None)
         if not it:
-            return {"error": "Choose a client project first."}, 400
+            return {"error": "Choose a client first."}, 400
         it["ga4_property"], it["gsc_site"] = ga4, gsc
         _write_projects(items)
     return {"ok": True}, 200
@@ -5791,7 +5791,7 @@ def traffic_refresh(p):
     pid = str(p.get("project_id", ""))
     proj = next((x for x in load_projects() if x.get("id") == pid), None)
     if not proj:
-        return {"error": "Choose a client project first."}, 400
+        return {"error": "Choose a client first."}, 400
     days = 90 if str(p.get("days")) == "90" else 28
     prop, site = proj.get("ga4_property"), proj.get("gsc_site")
     if not prop and not site:
@@ -6093,7 +6093,7 @@ def _acc_engines(proj):
 def accuracy_state(pid):
     proj = next((x for x in load_projects() if x.get("id") == pid), None)
     if not proj:
-        return {"error": "Choose a client project first."}, 400
+        return {"error": "Choose a client first."}, 400
     d = load_accuracy(pid)
     job = ACC_JOBS.get(pid) or {}
     return {"facts": d["facts"], "suggested": _acc_suggested_facts(proj), "questions": d["questions"] or _acc_default_questions(proj),
@@ -6104,7 +6104,7 @@ def accuracy_state(pid):
 def accuracy_save(p):
     pid = str(p.get("project_id", ""))
     if not any(x.get("id") == pid for x in load_projects()):
-        return {"error": "Choose a client project first."}, 400
+        return {"error": "Choose a client first."}, 400
     with _ACC_LOCK:
         d = load_accuracy(pid)
         if "facts" in p:
@@ -6121,7 +6121,7 @@ def accuracy_draft_facts(p):
         return {"error": "No OpenRouter API key. Save one in Settings first."}, 400
     proj = next((x for x in load_projects() if x.get("id") == str(p.get("project_id", ""))), None)
     if not proj:
-        return {"error": "Choose a client project first."}, 400
+        return {"error": "Choose a client first."}, 400
     _t, _d, text = _page_excerpt(proj["site"], 6000)
     parts = urllib.parse.urlsplit(proj["site"])
     about = ""
@@ -6254,7 +6254,7 @@ def start_accuracy(p):
     pid = str(p.get("project_id", ""))
     proj = next((x for x in load_projects() if x.get("id") == pid), None)
     if not proj:
-        return {"error": "Choose a client project first."}, 400
+        return {"error": "Choose a client first."}, 400
     if not openrouter_key(None):
         return {"error": "The accuracy check needs an OpenRouter key (it checks each answer with your helper model)."}, 400
     d = load_accuracy(pid)
@@ -6264,7 +6264,7 @@ def start_accuracy(p):
     questions = [q for q in (_clean_str(x, 300) for x in (p.get("questions") or d["questions"] or _acc_default_questions(proj))) if q][:10]
     engines = _acc_engines(proj)
     if not engines:
-        return {"error": "Choose AI engines for this client (on the project) or add models in Settings."}, 400
+        return {"error": "Choose AI engines for this client (in its setup) or add models in Settings."}, 400
     if (ACC_JOBS.get(pid) or {}).get("running"):
         return {"ok": True, "running": True}, 200
     with _ACC_LOCK:
@@ -8008,9 +8008,14 @@ class Handler(BaseHTTPRequestHandler):
                     updates["dataforseo"] = new
                 if isinstance(payload.get("google_client"), dict):
                     gc, old = payload["google_client"], dict(load_settings().get("google") or {})
-                    old["client_id"] = _clean_str(gc.get("client_id"), 200)
-                    if gc.get("client_secret"):
-                        old["client_secret"] = str(gc["client_secret"]).strip()[:200]
+                    new_id = _clean_str(gc.get("client_id"), 200)
+                    new_secret = str(gc.get("client_secret") or "").strip()[:200]
+                    if (new_id != old.get("client_id", "")) or (new_secret and new_secret != old.get("client_secret", "")):
+                        old.update(refresh_token="", email="")
+                        _G_TOKEN.update(token=None, exp=0)
+                    old["client_id"] = new_id
+                    if new_secret:
+                        old["client_secret"] = new_secret
                     updates["google"] = old
                 if "psi_key" in payload:
                     updates["psi_key"] = str(payload.get("psi_key") or "").strip()[:200] or None
