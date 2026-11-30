@@ -89,7 +89,7 @@
         <h1>Overview</h1>
         <p class="lede">The client at a glance: AI visibility, how ready the site is for AI, site health and speed, and the tasks that will move them.</p>
       </header>
-      <div class="empty" id="dashEmpty">Choose a client in the sidebar to see their dashboard. <a class="links" href="#/projects">Go to projects</a></div>
+      <div class="empty" id="dashEmpty">Choose a client in the sidebar to see their dashboard. <a class="links" href="#/projects">Go to clients</a></div>
       <div id="dashMain" class="hidden">
         <div class="row" style="margin:0 0 16px"><button id="dashRefresh">Refresh scores and tasks</button><span class="note" style="margin:0" id="dashNote"></span></div>
         <div class="scorecards" id="dashScores"></div>
@@ -118,7 +118,7 @@
         <h1>Tasks</h1>
         <p class="lede">Everything the checks found, as a to-do list ranked by impact. Refreshing the dashboard adds new tasks, closes the ones that are fixed and reopens any that come back.</p>
       </header>
-      <div class="empty" id="tasksEmpty">Choose a client in the sidebar to see their tasks. <a class="links" href="#/projects">Go to projects</a></div>
+      <div class="empty" id="tasksEmpty">Choose a client in the sidebar to see their tasks. <a class="links" href="#/projects">Go to clients</a></div>
       <div id="tasksMain" class="hidden">
         <div class="row" style="margin:0 0 14px">
           <select id="tFilterCat" style="width:auto"><option value="">All categories</option><option value="technical">Technical</option><option value="content">Content</option><option value="citations">Citations</option><option value="speed">Speed</option><option value="reviews">Reviews</option></select>
@@ -145,7 +145,7 @@
         <h1>Content</h1>
         <p class="lede">Turn visibility gaps into pages AI can quote: briefs and drafts for the questions competitors win, plans to optimize existing pages, and better pages than the ones AI cites today.</p>
       </header>
-      <div class="empty" id="contentEmpty">Choose a client in the sidebar to work on their content. <a class="links" href="#/projects">Go to projects</a></div>
+      <div class="empty" id="contentEmpty">Choose a client in the sidebar to work on their content. <a class="links" href="#/projects">Go to clients</a></div>
       <div id="contentMain" class="hidden">
         <section class="panel">
           <h2>Create content</h2>
@@ -214,7 +214,7 @@
         <h1>Reviews</h1>
         <p class="lede">AI assistants read review platforms and the wider web when they decide who to recommend. Track ratings, sentiment and what customers say, and turn it into tasks.</p>
       </header>
-      <div class="empty" id="reviewsEmpty">Choose a client in the sidebar to track their reviews. <a class="links" href="#/projects">Go to projects</a></div>
+      <div class="empty" id="reviewsEmpty">Choose a client in the sidebar to track their reviews. <a class="links" href="#/projects">Go to clients</a></div>
       <div id="reviewsMain" class="hidden">
         <section class="panel">
           <h2>Sources</h2>
@@ -242,7 +242,7 @@
         <h1>AI traffic</h1>
         <p class="lede">Visits that AI assistants send to the client's site, from Google Analytics, next to search demand from Search Console. This is the proof that AI visibility turns into visitors and leads.</p>
       </header>
-      <div class="empty" id="trafficEmpty">Choose a client in the sidebar to see their AI traffic. <a class="links" href="#/projects">Go to projects</a></div>
+      <div class="empty" id="trafficEmpty">Choose a client in the sidebar to see their AI traffic. <a class="links" href="#/projects">Go to clients</a></div>
       <div id="trafficMain" class="hidden">
         <div class="wiznote warn hidden" id="trNoGoogle">Connect a Google account first: <a class="links" style="margin:0" href="#/settings">Settings, Google Analytics and Search Console</a>.</div>
         <section class="panel">
@@ -353,7 +353,7 @@
           <p class="hint">We read the site and draft a brand profile, the questions to track and likely competitors. You review and change everything before it's saved.</p>
           <div class="row url-row"><input id="wUrl" type="text" placeholder="https://www.example.com/" aria-label="Website"><button id="wAnalyze">Analyze site</button></div>
           <div class="status" id="wStatus1"></div>
-          <div class="note">Prefer to fill everything in yourself? <a class="links" style="margin:0" id="wManual">Add the project manually</a></div>
+          <div class="note">Prefer to fill everything in yourself? <a class="links" style="margin:0" id="wManual">Add the client manually</a></div>
         </div>
         <div class="wizstep hidden" data-step="2">
           <h2 class="wizh">Review the brand profile</h2>
@@ -409,10 +409,10 @@
         <div class="row wiznav"><button class="ghost" id="wBack">Back</button><button id="wNext">Continue</button><button class="ghost" id="wCancel">Cancel</button></div>
       </section>
       <section class="panel hidden" id="projForm">
-        <h2 id="projFormTitle">New project</h2>
+        <h2 id="projFormTitle">New client</h2>
         <div class="grid2" style="margin-top:10px">
           <div>
-            <label class="fld" for="pName">Client or project name</label>
+            <label class="fld" for="pName">Client name</label>
             <input id="pName" type="text" placeholder="Efficient HVAC">
             <label class="fld" for="pSite" style="margin-top:12px">Website</label>
             <input id="pSite" type="text" placeholder="https://www.example.com/">
@@ -429,9 +429,9 @@
           </div>
         </div>
         <div class="row" style="margin-top:14px">
-          <button id="projSave">Save project</button>
+          <button id="projSave">Save client</button>
           <button class="ghost" id="projCancel">Cancel</button>
-          <button class="ghost danger hidden" id="projDelete">Delete project</button>
+          <button class="ghost danger hidden" id="projDelete">Delete client</button>
         </div>
         <div class="note" id="projFormNote"></div>
       </section>
@@ -453,7 +453,7 @@
         <h1>Client reports</h1>
         <p class="lede">One branded report per client: a scorecard, the key findings, and details from crawler access, AI readiness, the site scan, AI answers and competitors. Share it as a private link or download it as a PDF.</p>
       </header>
-      <div class="empty" id="repEmpty">Choose a client in the sidebar to create a report. <a class="links" href="#/projects">Go to projects</a></div>
+      <div class="empty" id="repEmpty">Choose a client in the sidebar to create a report. <a class="links" href="#/projects">Go to clients</a></div>
       <div id="repMain" class="hidden">
         <section class="panel">
           <h2>New report for <span id="repClient"></span></h2>
@@ -529,7 +529,7 @@
               <label class="inline-check" style="color:var(--ink)"><input type="checkbox" checked disabled> AI crawler access and homepage AI readiness (always)</label>
               <label class="inline-check" style="color:var(--ink)"><input type="checkbox" id="monScan"> Site scan, up to
                 <select id="monLimit" style="width:auto;padding:3px 6px;margin:-3px 2px 0"><option>25</option><option selected>50</option><option>100</option><option>250</option><option>500</option></select> pages</label>
-              <label class="inline-check" style="color:var(--ink)"><input type="checkbox" id="monCite"> Citation test with the project's questions <span class="note" style="margin:0">(the client's AI engines; uses OpenRouter or DataForSEO credits each run)</span></label>
+              <label class="inline-check" style="color:var(--ink)"><input type="checkbox" id="monCite"> Citation test with the client's questions <span class="note" style="margin:0">(the client's AI engines; uses OpenRouter or DataForSEO credits each run)</span></label>
               <label class="inline-check" style="color:var(--ink)"><input type="checkbox" id="monDash" checked> Refresh scores and tasks <span class="note" style="margin:0">(verifies fixes and adds new tasks; free)</span></label>
               <label class="inline-check" style="color:var(--ink)"><input type="checkbox" id="monTraffic" checked> Refresh AI traffic <span class="note" style="margin:0">(Google Analytics and Search Console, if linked; free)</span></label>
               <label class="inline-check" style="color:var(--ink)"><input type="checkbox" id="monReviews"> Check reviews <span class="note" style="margin:0">(DataForSEO, a few cents each run)</span></label>
@@ -948,7 +948,7 @@
           </div>
           <div class="status" id="qStatus"></div>
           <div id="qList" class="idealist"></div>
-          <div class="row hidden" id="qActions" style="margin-top:10px"><button id="qAdd">Add selected to questions</button><button class="ghost hidden" id="qSaveProj">Also save to project</button></div>
+          <div class="row hidden" id="qActions" style="margin-top:10px"><button id="qAdd">Add selected to questions</button><button class="ghost hidden" id="qSaveProj">Also save to the client</button></div>
         </div>
         <div class="grid2" style="margin-top:14px">
           <div>
