@@ -2449,6 +2449,15 @@ def _trend_svg(points):
             f'<polyline points="{line}" fill="none" stroke="#e85800" stroke-width="2.5" stroke-linejoin="round"/>{dots}{dates}</svg>')
 
 
+def _eng_label(m):
+    """Readable engine name for reports: app engines by name, API models as 'GPT 4o mini', 'Claude haiku 4.5'."""
+    if m in DFS_ENGINES:
+        return DFS_ENGINES[m]
+    words = [w for w in re.split(r"[-_ ]+", str(m).split("/")[-1].split(":")[0]) if w]
+    out = " ".join(w.upper() if w.lower() in ("gpt", "ai", "r1", "v3") else w for w in words) or str(m)
+    return out[:1].upper() + out[1:]
+
+
 def _chg_txt(v):
     return "" if v is None else f"{'+' if v > 0 else ''}{v}%"
 
@@ -2457,7 +2466,7 @@ def _rates_html(r):
     if not r or (r.get("runs") or 0) < 2 or not r.get("rows"):
         return ""
     eng = r.get("engines") or []
-    head = "".join(f"<th>{_he(DFS_ENGINES.get(m, m.split('/')[-1]))}</th>" for m in eng)
+    head = "".join(f"<th>{_he(_eng_label(m))}</th>" for m in eng)
     cell = lambda c: f'<td class="num">{round(100 * c["named"] / c["total"])}%</td>' if c and c.get("total") else '<td class="num">–</td>'
     rows = "".join(f'<tr><td>{_he(x["prompt"])}</td>{"".join(cell(x["cells"].get(m)) for m in eng)}'
                    f'{cell({"named": x["named_tests"], "total": x["tests"]})}</tr>' for x in r["rows"][:25])
@@ -2750,7 +2759,10 @@ def render_report(proj, agency, contact, opts, data, prev, created_label):
         ts = data.get("tasks") or []
         done_n = sum(1 for t in ts if t["status"] == "completed" and (not pdate or (t.get("updated_at") or "")[:10] >= pdate))
         open_n = sum(1 for t in ts if t["status"] in ("pending", "in_progress", "in_review"))
-        kpis.append(_kpi("Work completed", str(done_n), f"tasks done{' since ' + pdate if pdate else ''}, {open_n} open"))
+        if ts:
+            kpis.append(_kpi("Work completed", str(done_n), f"tasks done{' since ' + pdate if pdate else ''}, {open_n} open"))
+        else:
+            kpis.append(_kpi("Work completed", "–", "No work plan yet: refresh the client's Overview"))
         body.append(("Work plan", _work_plan_html(ts, pdate)))
 
     findings.sort(key=lambda f: 0 if f[0] == "high" else 1)
@@ -2771,7 +2783,7 @@ def render_report(proj, agency, contact, opts, data, prev, created_label):
     cover = (f'<section class="coverpage"><div>{top_mark}</div>'
              f'<div class="cv-mid"><div class="cv-rule"></div><h1>{_he(opts["title"])}</h1>'
              f'<div class="cv-client">{_he(proj["name"])}</div><div class="cv-site">{_he(proj["site"])}</div></div>'
-             f'<div class="cv-foot"><div>Prepared by<strong>{_he(agency)}</strong>{contact_html}</div>'
+             f'<div class="cv-foot">' + (f'<div>Prepared by<strong>{_he(agency)}</strong>{contact_html}</div>' if agency else '<div></div>') +
              f'<div>Date<strong>{_he(created_label)}</strong></div>'
              f'<div>Report<strong>{"Full report" if full else "Summary"}</strong></div></div></section>')
     notes_html = paras(opts.get("notes"))
@@ -2836,7 +2848,7 @@ def build_report(p):
             "title": str(p.get("title") or "").strip()[:100] or "AI visibility report",
             "notes": str(p.get("notes") or "")[:4000], "next_steps": str(p.get("next_steps") or "")[:4000]}
     st = load_settings()
-    agency = (st.get("agency_name") or "").strip() or "Prepared for you"
+    agency = (st.get("agency_name") or "").strip()
     contact = (st.get("agency_contact") or "").strip()
     data = {}
     with ThreadPoolExecutor(max_workers=4) as ex:
@@ -2876,7 +2888,7 @@ def build_report(p):
         sp = (load_tasks(proj["id"]).get("snapshot") or {}).get("speed")
         data["speed"] = sp if sp and sp.get("score") is not None else pagespeed(site)
     if "cite" in secs:
-        data["rates"] = prompt_rates(host, 8)
+        data["rates"] = prompt_rates(host, 8, ((data.get("cites") or [{}])[0] or {}).get("id"))
     prev = next((r for r in list_reports(proj["id"])["reports"] if r.get("metrics")), None)
     tm = time.localtime()
     label = f"{tm.tm_mday} {time.strftime('%B %Y', tm)}"
@@ -3973,7 +3985,7 @@ def _audit_html(j):
     if not ok or not any("entities" in r for r in ok):
         return ""
     models = j.get("models") or []
-    label = lambda m: DFS_ENGINES.get(m, m)
+    label = _eng_label
     brand = {"names": j.get("brands") or [], "domain": j.get("domain", "")}
     byq = {}
     for r in ok:
@@ -3998,7 +4010,7 @@ def _audit_html(j):
         if not r:
             return "–"
         if r.get("error"):
-            return "error"
+            return "n/a"
         if r.get("no_answer"):
             return "no answer"
         b = r.get("brand") or {}
@@ -4017,7 +4029,9 @@ def _audit_html(j):
             f'<h3>Who AI names instead</h3><p class="muted">Number of questions where each firm is named on at least one engine.</p>'
             f'<table><thead><tr><th>Firm</th><th>Questions</th></tr></thead><tbody>{inst}</tbody></table>'
             f'<h3>Engine by engine</h3><table><thead><tr><th>Engine</th><th>Answers that name the business</th></tr></thead><tbody>{eng}</tbody></table>'
-            f'<h3>All questions</h3><div style="overflow-x:auto"><table><thead><tr><th>#</th><th>Question</th>{head}</tr></thead><tbody>{rows}</tbody></table></div>')
+            f'<h3>All questions</h3><div style="overflow-x:auto"><table><thead><tr><th>#</th><th>Question</th>{head}</tr></thead><tbody>{rows}</tbody></table></div>'
+            + ('<p class="muted">n/a: the engine gave no answer to that question in this test, usually a temporary problem at the provider. '
+               'Running the test again fills these in.</p>' if any(r.get("error") for r in j.get("results") or []) else ""))
 
 
 def _keys_match(a, b):
@@ -6482,7 +6496,7 @@ def _render_prospect(x):
     contact = (st.get("agency_contact") or "").strip()
     q, named = s["questions"] or 0, s["named_q"] or 0
     pct = round(100 * named / q) if q else 0
-    eng = ", ".join(DFS_ENGINES.get(e, e.split("/")[-1]) for e in x["engines"])
+    eng = ", ".join(_eng_label(e) for e in x["engines"])
     top = s["rivals"][0] if s["rivals"] else None
     rows = [{"name": x["name"], "q": named, "you": True}] + [dict(r, you=False) for r in s["rivals"][:5]]
     rows.sort(key=lambda r: -r["q"])
