@@ -3887,7 +3887,35 @@ def ask_llm_app(engine, prompt, location=None, lang=None):
     return {"answer": str(text)[:8000], "citations": cites, "text_links": [], "searches": 1 if cites else 0, "tokens": None, "ms": ms}
 
 
+try:
+    ENGINE_TRIES = max(1, min(5, int(os.environ.get("ENGINE_RETRIES") or 3)))
+    RETRY_WAIT = max(0.0, float(os.environ.get("ENGINE_RETRY_WAIT") or 3))
+except ValueError:
+    ENGINE_TRIES, RETRY_WAIT = 3, 3.0
+_NO_RETRY = re.compile(r"login|password|not set up|unauthori|balance|insufficient|funds|payment|invalid|not allowed|not supported|"
+                       r"tool calling|Web Search|HTTP 40[0134]\b", re.I)
+
+
+def with_retries(fn, *args):
+    """Call an engine up to ENGINE_TRIES times when it fails for a reason another try can fix (timeouts, busy servers, empty answers)."""
+    r, i = {}, 0
+    for i in range(ENGINE_TRIES):
+        r = fn(*args)
+        if not r.get("error") or _NO_RETRY.search(str(r["error"])) or i == ENGINE_TRIES - 1:
+            break
+        time.sleep(RETRY_WAIT * (i + 1))
+    if i:
+        r["attempts"] = i + 1
+        if r.get("error"):
+            r["error"] = f"{r['error']} (tried {i + 1} times)"[:700]
+    return r
+
+
 def ask_dfs(engine, prompt, location=None, lang=None):
+    return with_retries(_ask_dfs_once, engine, prompt, location, lang)
+
+
+def _ask_dfs_once(engine, prompt, location=None, lang=None):
     if engine == AIO_ID:
         return ask_aio(prompt, location, lang)
     if engine == "google/ai-mode":
@@ -6593,6 +6621,10 @@ def _usage_count(usage, word):
 
 
 def ask_search(key, model, prompt, engine, location):
+    return with_retries(_ask_search_once, key, model, prompt, engine, location)
+
+
+def _ask_search_once(key, model, prompt, engine, location):
     params = {"engine": engine, "max_uses": 3, "max_results": 8}
     if location:
         params["user_location"] = dict({"type": "approximate"}, **location)
