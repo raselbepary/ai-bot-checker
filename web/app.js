@@ -10,7 +10,7 @@ const QUESTIONS = {
   company: "What does this company do, and what concrete facts (sizes, counts, values, locations) does the page state?",
   missing: "Is any information on this page missing, contradictory, or shown as a placeholder (for example 0 values)? List it."
 };
-const PAGES = {dashboard: 'Overview', tasks: 'Tasks', content: 'Content', reviews: 'Reviews', traffic: 'AI traffic', accuracy: 'AI accuracy', costs: 'Costs', prospects: 'Prospects', projects: 'Clients', reports: 'Reports', monitor: 'Monitoring', bots: 'Bot view', jsgap: 'JavaScript gap', scan: 'Site scan', schema: 'Structured data', ready: 'AI readiness', access: 'AI access', logs: 'Crawler visits', llms: 'llms.txt', compare: 'Competitors', ai: 'AI test', cite: 'AI citations', settings: 'Settings'};
+const PAGES = {dashboard: 'Overview', tasks: 'Tasks', content: 'Content', reviews: 'Reviews', traffic: 'AI traffic', accuracy: 'AI accuracy', costs: 'Costs', prospects: 'Prospects', projects: 'Clients', reports: 'Reports', monitor: 'Monitoring', bots: 'Bot view', jsgap: 'JavaScript gap', scan: 'Site scan', schema: 'Structured data', ready: 'AI readiness', access: 'AI access', logs: 'Crawler visits', llms: 'llms.txt', compare: 'Competitor sites', ai: 'AI test', cite: 'AI citations', settings: 'Settings'};
 let LAST = null;
 let SETTINGS = {key_source: 'none', key_hint: '', models: [], storage_ok: false, auth: false};
 
@@ -127,7 +127,7 @@ $('#saveModels').onclick = async () => {
     return;
   }
   try{
-    const s = await post('/api/settings', {models});
+    const s = await post('/api/settings', {models, helper_model: $('#helperModel').value.trim()});
     if (s.error) throw new Error(s.error);
     applySettings(s); $('#modelNote').textContent = 'Models saved.';
   }catch(e){ $('#modelNote').textContent = 'Could not save models: ' + e.message; }
@@ -2073,8 +2073,7 @@ function renderCiteAudit(){
 
 $('#saveDfs').onclick = async () => {
   try{
-    const s = await post('/api/settings', {dataforseo: {login: $('#dfsLogin').value, password: $('#dfsPass').value, location: $('#dfsLoc').value},
-      helper_model: $('#helperModel').value});
+    const s = await post('/api/settings', {dataforseo: {login: $('#dfsLogin').value, password: $('#dfsPass').value, location: $('#dfsLoc').value}});
     if (s.error){ $('#dfsNote').textContent = s.error; return; }
     $('#dfsPass').value = ''; applySettings(s);
     $('#dfsNote').textContent = 'Saved.';
@@ -2083,8 +2082,7 @@ $('#saveDfs').onclick = async () => {
 $('#testDfs').onclick = async () => {
   $('#testDfs').disabled = true; $('#dfsNote').textContent = 'Saving and checking…';
   try{
-    const s = await post('/api/settings', {dataforseo: {login: $('#dfsLogin').value, password: $('#dfsPass').value, location: $('#dfsLoc').value},
-      helper_model: $('#helperModel').value});
+    const s = await post('/api/settings', {dataforseo: {login: $('#dfsLogin').value, password: $('#dfsPass').value, location: $('#dfsLoc').value}});
     if (!s.error){ $('#dfsPass').value = ''; applySettings(s); }
     const d = await post('/api/dataforseo/check', {});
     $('#dfsNote').textContent = d.error ? d.error : `Connected.${d.balance !== null && d.balance !== undefined ? ` Balance: $${Number(d.balance).toFixed(2)}.` : ''}`;
@@ -3129,6 +3127,217 @@ $('#prRun').onclick = async () => {
   }catch(e){ $('#prNote').textContent = 'Could not start: ' + e.message; }
   finally{ $('#prRun').disabled = false; }
 };
+
+/* ---------------------------------------------------------------- helper text */
+// Plain-language explanations, keyed by the label shown in the app. A "page:label" key wins over a plain label on that page.
+const GLOSS = {
+  // scores and summary figures
+  'ai visibility': 'A 0 to 100 score from the latest AI answer test. Each answer earns up to 40 points for naming the client, up to 40 for citing their site (more for a higher position) and up to 20 for describing them positively; the score is the average across all answers.',
+  'geo score': 'Generative engine optimization score: how ready the site is for AI tools to read and quote. Page readiness counts 50%, AI crawler access 40% and having an llms.txt file 10%.',
+  'site health': 'The share of pages in the latest site scan without problems. Pages with errors count against it fully, pages with warnings partly.',
+  'page speed': 'Google PageSpeed’s mobile score for the homepage, from 0 to 100. 90 or more is good, 50 to 89 needs work, below 50 is slow.',
+  'review score': 'The average star rating across Google and Trustpilot, shown as a percentage (4.5 stars = 90). 10 points are taken off when there are fewer than 20 reviews in total, because a few reviews are less convincing.',
+  'reviews': 'The review score: the average Google and Trustpilot star rating as a percentage, minus 10 when there are fewer than 20 reviews.',
+  'web sentiment': 'Of the mentions of the brand found on news sites, blogs and forums, the share that read as positive.',
+  'ai visits': 'Visits Google Analytics credits to AI assistants such as ChatGPT, Perplexity, Gemini, Copilot and Claude. It is a minimum: visits from apps that hide where they came from are counted as direct traffic.',
+  'ai traffic': 'Visits Google Analytics credits to AI assistants such as ChatGPT, Perplexity, Gemini, Copilot and Claude, with the change against the period before.',
+  'share of all visits': 'AI visits as a percentage of all visits to the site in the same period.',
+  'engagement': 'The share of AI visits that Google Analytics counts as engaged: staying 10 seconds or more, viewing 2 or more pages, or completing a key event. Compared with organic search to show whether AI visitors are as interested.',
+  'engaged': 'The share of visits Google Analytics counts as engaged: 10 seconds or more, 2 or more pages, or a key event.',
+  'key events': 'Actions you marked as important in Google Analytics, such as form sends, calls or purchases (formerly “conversions”).',
+  'key events from ai': 'Key events (form sends, calls, purchases and other actions marked as important in Google Analytics) completed during visits from AI assistants.',
+  'search clicks': 'Clicks from Google Search to the site in the period, from Search Console, with the change against the period before.',
+  'work completed': 'Tasks finished since the previous report. “Verified fixed” means a refresh confirmed the problem is gone.',
+  'open tasks': 'Tasks still to do: pending, in progress or in review.',
+  'accuracy': 'Of the claims AI made about the business that the fact sheet can confirm or contradict, the share that were correct.',
+  'wrong facts': 'Different things AI assistants state about the business that contradict the fact sheet.',
+  'unverified claims': 'Claims AI made that the fact sheet doesn’t cover, so they can’t be checked. Add the fact to the fact sheet to check them next time.',
+  'unverified': 'Claims the fact sheet doesn’t cover, so they can’t be checked either way.',
+  'not recognised': 'Answers where the AI assistant didn’t know the business at all, a sign it has too little information about it.',
+  'correct': 'Claims the fact sheet confirms.',
+  'wrong': 'Claims that contradict the fact sheet.',
+
+  // AI answers
+  'share of voice': 'How often each brand is named in the AI answers of this test, compared with the others. The number in brackets is the share of all answers. A bigger share of voice means AI recommends that brand more often.',
+  'named in answers': 'How many answers mention the brand by name, with the share of all answers in brackets.',
+  'cited as a source': 'How many answers link to the brand’s website as one of their sources, with the share of all answers in brackets. Being cited sends visitors and builds trust.',
+  'answer audit': 'A summary of the test in the style of a client audit: on how many questions the client is named, how often they reach a top 3 place, and who AI names instead.',
+  'who ai names instead': 'Other firms the AI answers name, ranked by the number of questions they appear on. These are the competitors AI actually recommends, which may differ from the ones you listed.',
+  'engine by engine': 'For each AI engine, how many of its answers name the client. Engines often disagree, so this shows where the client is strong or weak.',
+  'by funnel stage': 'Results grouped by how close the person asking is to buying: top of funnel (exploring), middle (comparing) and bottom (ready to choose). Bottom-of-funnel questions matter most for leads.',
+  'visibility rate by prompt': 'How often each question named the client across several recent tests, for each engine. AI answers change from run to run, so a rate over several tests is more reliable than one result.',
+  'any engine': 'The share of tests in which at least one engine named the client for that question.',
+  'competitor research': 'Compares the client with one competitor at a time: the questions that competitor wins, the pages of theirs AI uses as sources, and how both do on each engine and over time.',
+  "questions they win and you don't": 'Questions where at least one engine names this competitor and no engine names the client. Each one is a candidate for a page that answers it directly.',
+  'their pages ai cites': 'Pages on the competitor’s website that AI answers used as sources, so you can see what content earns them citations.',
+  'your pages ai cites': 'Pages on the client’s website that AI answers used as sources.',
+  'over time': 'How many questions the client and this competitor were named on in each recent test.',
+  'you named': 'Answers on this engine that name the client.',
+  'your average position': 'The client’s average place among the firms each answer names (1 = named first). Lower is better.',
+  'their average position': 'The competitor’s average place among the firms each answer names (1 = named first). Lower is better.',
+  'best position': 'The highest place the client reached in any answer to this question (1 = named first).',
+  'market view': 'How often each brand is mentioned across DataForSEO’s large database of real Google AI Overview and ChatGPT answers, beyond your own test questions. A wider view of who AI talks about in the market.',
+  'ai search volume': 'DataForSEO’s estimate of how often people ask AI assistants questions where this brand is mentioned, per month.',
+  'results by question and model': 'Every question against every engine. #N is the client’s place among the firms named, “cited” means the client’s site was a source, and a dash means the answer didn’t name them.',
+  'sources ai cited': 'Websites the AI answers used as sources. Often-cited third-party sites (directories, review sites, media) are where being listed or mentioned helps most.',
+  'whose site': 'Whether a cited website belongs to the client, a competitor you listed, or a third party.',
+  'cited in': 'How many answers used this website as a source, out of all answers in the test.',
+  'citation opportunities': 'Third-party pages that AI cited in answers where the client’s site wasn’t cited. Getting listed, reviewed or mentioned on them can help AI recommend the client.',
+  'question ideas': 'Questions real customers might ask AI assistants, suggested by AI from the client’s website. Pick the ones that match what the client sells.',
+  'prompt': 'A question asked to the AI engines exactly as a customer might type it.',
+
+  // site and page checks
+  'pages ai crawlers read': 'Pages AI crawlers requested in the uploaded log, and how often.',
+  'errors crawlers got': 'Requests from AI crawlers that got an error instead of the page. Each one is a page AI couldn’t read.',
+  'fake bots': 'Visitors that called themselves an AI crawler but came from an address the AI company doesn’t use. Usually scrapers in disguise.',
+  'claimed to be': 'The crawler name the visitor gave in its user agent.',
+  'identity': 'Whether the visitor’s IP address belongs to the AI company it claims to be.',
+  'what ai reads first': 'The opening of the page as an AI crawler receives it. AI tools lean heavily on the first lines, so a direct answer here matters.',
+  'page outline': 'The page’s headings in order, as AI tools see the structure.',
+  'ai rewrite suggestions': 'AI-drafted changes that would make the page easier to understand and quote, such as a clearer opening or question-style headings.',
+  'text only visible after javascript': 'Text that appears only once the page’s JavaScript runs. Many AI crawlers don’t run JavaScript, so they never see it.',
+  'numbers only visible after javascript': 'Figures (such as animated counters) that appear only after JavaScript runs. AI crawlers that don’t run JavaScript see 0 or nothing.',
+  'headings added by javascript': 'Headings that exist only after JavaScript runs, so most AI crawlers miss them.',
+  'links added by javascript': 'Links that exist only after JavaScript runs, so most AI crawlers can’t follow them.',
+  'animated counters': 'Numbers that count up on screen. In the raw page they often read 0, so AI quotes the wrong figure.',
+  'where competitors are ahead': 'Checks where at least one competitor scores better than the client.',
+  'missing required': 'Properties schema.org requires for this type that the page leaves out. Search engines may ignore the block until they are added.',
+  'key properties present': 'The important properties this structured data block does include.',
+  'what ai tools can read from your structured data': 'Facts stated in the page’s structured data (JSON-LD), which AI tools and search engines read reliably.',
+  'robots.txt builder': 'Choose which AI crawlers may read the site; it writes the robots.txt rules to paste in.',
+  'details per bot': 'What each crawler received when it asked for the page: status, size and the text it could read.',
+  'issues': 'Problems found on the scanned pages, grouped by type, with how many pages have each.',
+
+  // agency, tasks, monitoring, costs
+  'portfolio': 'All clients with their latest results. “Needs attention” sorting puts new problems and high-priority tasks first.',
+  'next tasks': 'The most important open tasks for this client, highest priority first.',
+  'ai visibility over time': 'The visibility score of each recent AI answer test, oldest to newest.',
+  'schedule': 'How often monitoring re-checks this client.',
+  'checks': 'What each scheduled run includes for this client.',
+  'last result': 'What the latest monitoring run found compared with the run before.',
+  'by client': 'What OpenRouter and DataForSEO charged for each client this month.',
+  'by feature': 'What each part of the tool cost this month.',
+  'balances': 'Credit left on your OpenRouter and DataForSEO accounts.',
+  'client portal': 'A sign-in page where a client sees their own results, reports and work in progress, but nothing else.',
+  'web mentions': 'Mentions of the brand across news, blogs, forums and other sites from DataForSEO’s index, sorted into positive, neutral and negative.',
+  'what customers say': 'What customers praise and complain about most, summarized by AI from the collected reviews.',
+  'fact sheet': 'The verified facts AI answers are checked against, one per line. Only include facts you are sure of.',
+  'what ai gets wrong': 'Wrong claims AI assistants made about the business, with the correct fact and where to fix it so AI learns the right answer.',
+  'question-style searches': 'Google searches phrased as questions (who, what, how, best…). People ask AI assistants the same kind of questions, so they make good page topics.',
+  'impressions': 'How often the site appeared in Google results, whether or not someone clicked.',
+
+  // settings
+  'mcp connection': 'A private address that lets Claude or ChatGPT read this tool’s data, so you can ask things like “which tasks are open for this client?” in a chat.',
+  'real ai apps and google (dataforseo)': 'DataForSEO captures answers from the real ChatGPT and Gemini apps and from Google AI Overviews and AI Mode, instead of the model APIs. It also powers reviews and the market view.',
+  'models': 'The AI models (through OpenRouter) you can test with.',
+
+  'visibility over time': 'The visibility score of each recent test of this client, oldest to newest, so you can see whether the work is paying off.',
+  'by ai assistant': 'AI visits split by the assistant that sent them, with the change against the period before. “New” means none came in the period before.',
+  'daily ai visits': 'Visits from AI assistants on each day of the period.',
+  'pages ai sends visitors to': 'The pages visitors from AI assistants land on first. These are the pages AI recommends most.',
+  'search console': 'Google Search data for the site: how often it appears (impressions), how often people click, and for which searches. It shows the questions people have, which overlap with what they ask AI.',
+  'top searches': 'The Google searches that brought the most clicks to the site.',
+  'data sources for this client': 'The client’s Google Analytics property (for AI visits) and Search Console site (for Google searches), from the Google account connected in Settings.',
+  'questions to ask': 'Questions about the business itself (where it is, who owns it, what it costs), asked to each AI engine to see what they state as fact.',
+  'create content': 'Start a piece of content: answer a question competitors win, improve an existing page, or write a better page than one AI cites today.',
+  'content pieces': 'Briefs and drafts for this client. Each moves from Brief to Draft, Approved and Published.',
+  'new audit': 'A quick AI visibility check of a potential client’s website, delivered as a one-page snapshot you can send them.',
+  'audits': 'Prospect audits you have run. “Make client” turns a prospect into a client with everything filled in.',
+  'recent reviews': 'The newest reviews collected. “No reply” marks negative Google reviews the business hasn’t answered.',
+  'sources': 'Where reviews and mentions are collected from for this client.',
+  'add a task': 'Add your own to-do, such as asking customers for reviews. Your tasks stay until you delete them.',
+
+  // page-specific meanings
+  'traffic:position': 'The site’s average place in Google results for this search (1 = top). Lower is better.',
+  'traffic:engaged': 'The share of visits from this assistant that Google Analytics counts as engaged: 10 seconds or more, 2 or more pages, or a key event.',
+  'cite:position': 'Where the answer placed the client among the firms it names (1 = named first).',
+};
+const HELP_SEL = '.page h2, .page h3, .page .subhead, .page .sl, .page th, .page .fld, .portsum .ps span, .wizstep .wizh';
+function ownText(el){
+  let t = '';
+  for (const n of el.childNodes){ if (n.nodeType === 3) t += n.textContent; else if (n.nodeType === 1 && /^(STRONG|B|EM)$/.test(n.tagName)) t += n.textContent; else if (t.trim()) break; }
+  return t.replace(/\s+/g, ' ').trim().replace(/[:?]$/, '').toLowerCase();
+}
+function helpFor(el){
+  const page = currentPage(), key = ownText(el);
+  if (!key || key.length > 60) return '';
+  return GLOSS[page + ':' + key] || GLOSS[key] || '';
+}
+function decorateHelp(){
+  document.querySelectorAll(HELP_SEL).forEach(el => {
+    if (el.querySelector(':scope > button.help') || el.closest('.nav')) return;
+    const text = helpFor(el); if (!text) return;
+    const b = document.createElement('button');
+    b.type = 'button'; b.className = 'help'; b.textContent = '?'; b.dataset.help = text;
+    b.setAttribute('aria-label', 'What is ' + el.textContent.trim().split('\n')[0].slice(0, 50) + '?');
+    b.setAttribute('aria-expanded', 'false');
+    let last = null;
+    for (const n of el.childNodes){ if (n.nodeType === 1 && !/^(STRONG|B|EM)$/.test(n.tagName)) break; last = n; }
+    last ? last.after(b) : el.prepend(b);
+  });
+}
+let helpOpen = null;
+function showHelp(b){
+  const tip = $('#helptip');
+  tip.innerHTML = esc(b.dataset.help); tip.classList.remove('hidden');
+  if (helpOpen && helpOpen !== b) helpOpen.setAttribute('aria-expanded', 'false');
+  helpOpen = b; b.setAttribute('aria-expanded', 'true'); b.setAttribute('aria-describedby', 'helptip');
+  const r = b.getBoundingClientRect(), w = tip.offsetWidth, h = tip.offsetHeight;
+  let x = Math.min(Math.max(8, r.left + r.width / 2 - w / 2), window.innerWidth - w - 8);
+  let y = r.bottom + 8; if (y + h > window.innerHeight - 8) y = r.top - h - 8;
+  tip.style.left = x + 'px'; tip.style.top = Math.max(8, y) + 'px';
+}
+function hideHelp(){
+  $('#helptip').classList.add('hidden');
+  if (helpOpen){ helpOpen.setAttribute('aria-expanded', 'false'); helpOpen.removeAttribute('aria-describedby'); helpOpen = null; }
+}
+(function setupHelp(){
+  const tip = document.createElement('div'); tip.id = 'helptip'; tip.setAttribute('role', 'tooltip'); tip.className = 'hidden';
+  document.body.appendChild(tip);
+  document.addEventListener('mouseover', e => { const b = e.target.closest && e.target.closest('button.help'); if (b) showHelp(b); });
+  document.addEventListener('mouseout', e => { const b = e.target.closest && e.target.closest('button.help'); if (b && b === helpOpen && !b.dataset.pinned) hideHelp(); });
+  document.addEventListener('focusin', e => { if (e.target.matches && e.target.matches('button.help')) showHelp(e.target); });
+  document.addEventListener('focusout', e => { if (e.target.matches && e.target.matches('button.help')) { delete e.target.dataset.pinned; hideHelp(); } });
+  document.addEventListener('click', e => {
+    const b = e.target.closest && e.target.closest('button.help');
+    if (b){ e.preventDefault(); e.stopPropagation(); if (helpOpen === b && b.dataset.pinned){ delete b.dataset.pinned; hideHelp(); } else { b.dataset.pinned = '1'; showHelp(b); } return; }
+    if (helpOpen) hideHelp();
+  }, true);
+  document.addEventListener('keydown', e => { if (e.key === 'Escape' && helpOpen) hideHelp(); });
+  window.addEventListener('scroll', () => { if (helpOpen) hideHelp(); }, true);
+  let t = null;
+  new MutationObserver(() => { clearTimeout(t); t = setTimeout(decorateHelp, 120); }).observe(document.querySelector('.main'), {childList: true, subtree: true});
+  window.addEventListener('hashchange', () => setTimeout(decorateHelp, 50));
+  decorateHelp();
+})();
+
+// one-line descriptions on the sidebar links (shown on hover)
+const NAV_HINTS = {
+  projects: 'All clients at a glance: visibility, AI visits, reviews, open work and monitoring',
+  prospects: 'One-step AI visibility audit and PDF snapshot for a potential client',
+  monitor: 'Scheduled re-checks for every client, with email alerts',
+  costs: 'What OpenRouter and DataForSEO charged, by client and feature',
+  dashboard: 'This client’s scores, next tasks and visibility trend',
+  tasks: 'Everything the checks found, as a to-do list ranked by impact',
+  traffic: 'Visits from AI assistants (Google Analytics) and Google searches (Search Console)',
+  reviews: 'Google and Trustpilot ratings, web mentions and what customers say',
+  accuracy: 'Catch wrong facts AI assistants state about the client',
+  content: 'Briefs and drafts for the questions competitors win, sent to WordPress',
+  reports: 'Branded client reports (link and PDF) and the client portal',
+  scan: 'Check many pages from the sitemap as an AI crawler sees them',
+  access: 'Which AI crawlers robots.txt and the server let in, and a robots.txt builder',
+  logs: 'Upload a server log to see which AI crawlers really visited',
+  llms: 'Check or draft an llms.txt guide for AI tools',
+  compare: 'Technical side-by-side of the client’s website and competitors’ websites',
+  bots: 'The exact page each AI crawler receives',
+  jsgap: 'Text, numbers and links only visible after JavaScript, which most AI crawlers miss',
+  ready: 'How easy one page is for AI to understand and quote, with fixes',
+  schema: 'The structured data (JSON-LD) on a page: what AI can read, what is broken',
+  cite: 'Ask AI engines the questions customers ask and see who they name and cite',
+  ai: 'Ask a model what it understands from one page',
+  settings: 'API keys, models, connections, email and branding',
+};
+document.querySelectorAll('.nav a[data-page]').forEach(a => { if (NAV_HINTS[a.dataset.page]) a.title = NAV_HINTS[a.dataset.page]; });
 
 /* ---------------------------------------------------------------- start */
 async function init(){
