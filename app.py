@@ -2230,6 +2230,19 @@ td.best{background:var(--ok-bg)} td.worst{background:var(--bad-bg)}
 .url{word-break:break-all}
 .brandlogo{display:block;height:24px;width:auto;margin:0 0 12px}
 footer{margin-top:40px;padding-top:14px;border-top:1px solid var(--line);color:var(--muted);font-size:12px}
+/* report parts */
+.headline{font:700 19px/1.35 "Archivo","Instrument Sans",sans-serif;font-stretch:105%;margin:4px 0 18px;padding:14px 18px;border-left:5px solid var(--brand);background:var(--soft);border-radius:0 10px 10px 0}
+.rpart{break-before:page;margin:56px 0 8px;padding:22px 0 16px;border-top:3px solid var(--ink)}
+.rp-n{font-size:12px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--brand)}
+.rp-t{font:800 28px/1.15 "Archivo","Instrument Sans",sans-serif;font-stretch:112%;margin:4px 0 6px;letter-spacing:-.01em}
+.rp-i{color:var(--muted);font-size:14px;max-width:62ch}
+.rpart + h2{margin-top:18px}
+ol.toc{list-style:none;padding:0;margin:8px 0;border-top:1px solid var(--line)}
+ol.toc li{padding:7px 0;border-bottom:1px solid var(--line);font-weight:600}
+ol.toc li span{display:inline-block;min-width:96px;color:var(--muted);font-weight:600;font-size:12.5px}
+dl.terms{margin:10px 0;display:grid;grid-template-columns:170px 1fr;gap:8px 18px}
+dl.terms dt{font-weight:700} dl.terms dd{margin:0;color:#3f3f46}
+@media (max-width:640px){dl.terms{grid-template-columns:1fr} dl.terms dd{margin-bottom:6px}}
 /* cover page */
 .coverpage{min-height:1020px;display:flex;flex-direction:column;justify-content:space-between;break-after:page;margin-bottom:56px}
 .coverpage .brandlogo{height:32px;margin:0}
@@ -2346,15 +2359,46 @@ def _cite_insights(j):
     for r in ok:
         for h in set(r.get("hosts") or []):
             hosts[h] = hosts.get(h, 0) + 1
-            if not r["brand"].get("cited") and whose(h) == "Third party":
+            if not r["brand"].get("cited") and whose(h) == "Third party" and not _NOT_LISTING.search(h):
                 opps[h] = opps.get(h, 0) + 1
     top = [(h, n, whose(h)) for h, n in sorted(hosts.items(), key=lambda x: -x[1])[:8]]
     return len(ok), sov, top, sorted(opps.items(), key=lambda x: -x[1])[:5]
 
 
-REPORT_SECTIONS = [("access", "AI crawler access"), ("readiness", "AI readiness"), ("scan", "Site scan"),
-                   ("cite", "Visibility in AI answers"), ("traffic", "AI traffic"), ("reviews", "Reviews"), ("speed", "Page speed"),
+_NOT_LISTING = re.compile(r"(^|\.)(google\.[a-z.]+|youtube\.com|youtu\.be|bing\.com|duckduckgo\.com|yahoo\.com|gstatic\.com|"
+                         r"googleusercontent\.com|googleapis\.com|blogspot\.com|apple\.com|microsoft\.com|amazonaws\.com|cloudfront\.net|archive\.org)$", re.I)
+
+REPORT_SECTIONS = [("cite", "Visibility in AI answers"), ("traffic", "AI traffic"), ("reviews", "Reviews"),
+                   ("access", "AI crawler access"), ("readiness", "AI readiness"), ("scan", "Site scan"), ("speed", "Page speed"),
                    ("compare", "Competitors"), ("tasks", "Work plan"), ("monitor", "Monitoring history")]
+
+# The report is read as a story: where you stand, whether it brings business, whether the site is ready, what we are doing.
+REPORT_PARTS = [
+    ("How AI answers about you", "What AI assistants such as ChatGPT, Gemini and Google AI say when buyers ask the questions this business wants to win.",
+     ["Visibility in AI answers"]),
+    ("Is it turning into business?", "Visits from AI assistants, Google search demand, and the reviews AI reads before it recommends someone.",
+     ["AI traffic", "Search demand", "Reviews"]),
+    ("Is the website ready for AI?", "Whether AI crawlers can reach the site, and how easy its pages are for AI to understand and quote.",
+     ["AI crawler access", "AI readiness", "Site scan", "Page speed", "Competitors"]),
+    ("What we did and what's next", "Work completed since the last report, what is planned, and what the automatic checks found.",
+     ["Work plan", "Monitoring history"]),
+    ("Appendix", "The full detail behind the numbers above.", ["All questions", "Questions tested"]),
+]
+REPORT_KPI_ORDER = ["AI visibility", "AI visits", "Review score", "Work completed", "AI crawler access", "AI readiness", "Site scan",
+                    "Page speed", "Competitors"]
+REPORT_TERMS = [
+    ("AI visibility", "A score out of 100 for how often AI answers name the business, cite its website as a source, and describe it positively."),
+    ("Named", "The AI answer mentions the business by name."),
+    ("Cited", "The AI answer links to the business's website as one of its sources."),
+    ("Share of voice", "Of all the answers tested, the share that name or cite each brand. It shows who AI talks about most in this market."),
+    ("Visibility rate", "How often a question gets an answer that names the business when it is asked several times; AI answers vary from run to run."),
+    ("AI crawler", "The robot an AI company uses to read websites, for example GPTBot for ChatGPT. If it is blocked, that AI cannot read the site."),
+    ("robots.txt", "A file on the website that tells crawlers which pages they may read."),
+    ("AI readiness", "A score out of 100 for how easy a page is for AI to understand and quote: clear headings, a direct opening answer, structured data and similar."),
+    ("Structured data", "Hidden labels in a page's code (schema.org) that tell search engines and AI what the page is about, such as a business, a service or an FAQ."),
+    ("AI visits", "Website visits that came from AI assistants such as ChatGPT, Perplexity or Gemini, measured in Google Analytics."),
+    ("n/a", "The AI engine gave no answer in that test, usually a temporary problem at the provider."),
+]
 READY_ACTIONS = {
     "Clear opening paragraph": "Open the page with two or three sentences that answer its main question directly.",
     "One main heading": "Use one H1 heading that states what the page is about.",
@@ -2502,6 +2546,7 @@ def render_report(proj, agency, contact, opts, data, prev, created_label):
     pdate = ((prev or {}).get("created_at") or "")[:10]
     pm = (prev or {}).get("metrics") or {}
     findings, kpis, body, metrics = [], [], [], {}
+    headline = ""
     order = {"fail": 0, "warn": 1, "pass": 2}
 
     def find(sev, title, why, action):
@@ -2610,6 +2655,14 @@ def render_report(proj, agency, contact, opts, data, prev, created_label):
             for h, c in opps[:3]:
                 find("medium", f"Not yet listed on {h}", f"AI assistants cited {h} in {c} answers where this site was not cited.",
                      f"Get listed, reviewed or mentioned on {h}.")
+            a_main, a_table, a_info = _audit_html(cite, parts=True)
+            if a_info:
+                rv_ = a_info["rivals"]
+                headline = (f'AI assistants named {proj["name"]} on {a_info["named_q"]} of {a_info["questions"]} buyer questions'
+                            + (f'; {_join_and([n for n, _c in rv_])} {"was" if len(rv_) == 1 else "were"} named more often.' if rv_
+                               else ", as often as or more often than any competitor."))
+            elif summ.get("questions"):
+                headline = f'AI assistants named {proj["name"]} on {summ["named_q"]} of {summ["questions"]} buyer questions.'
             if full:
                 pts = [(c.get("started_at") or "", (c.get("summary") or cite_summary(c)).get("score")) for c in reversed(cites)]
                 pts = [(d, sc) for d, sc in pts if sc is not None]
@@ -2617,14 +2670,21 @@ def render_report(proj, agency, contact, opts, data, prev, created_label):
                 srows = "".join(f'<tr><td><strong>{_he(lab)}</strong></td><td class="num">{m} ({_pct(m, n)})</td><td class="num">{c} ({_pct(c, n)})</td></tr>' for lab, m, c in sov)
                 trows = "".join(f'<tr><td>{_he(h)}</td><td class="num">{c} of {n}</td><td>{_he(w)}</td></tr>' for h, c, w in top)
                 body.append(("Visibility in AI answers",
-                             _audit_html(cite) + _gaps_html(cite) + _rates_html(data.get("rates")) +
                              f'<p class="muted">{n} answers from {len(cite.get("models") or [])} AI models with live web search, tested on '
-                             f'{_he((cite.get("started_at") or "")[:10])}. Score: up to 40 points when an answer names the business, up to 40 when it '
-                             'cites the site, up to 20 for positive wording.</p>'
-                             + (f'<h3>Score over time</h3>{_trend_svg(pts)}' if len(pts) >= 2 else "")
-                             + f'<h3>Questions tested</h3><ul>{qs}</ul>'
-                             f'<h3>Share of voice</h3><table><thead><tr><th>Brand</th><th>Named in answers</th><th>Cited as a source</th></tr></thead><tbody>{srows}</tbody></table>'
-                             + (f'<h3>Sources AI cited most</h3><table><thead><tr><th>Website</th><th>Cited in</th><th>Whose site</th></tr></thead><tbody>{trows}</tbody></table>' if top else "")))
+                             f'{_he((cite.get("started_at") or "")[:10])}. The AI visibility score gives up to 40 points when an answer names the business, '
+                             'up to 40 when it cites the site, and up to 20 for positive wording.</p>'
+                             + a_main + _gaps_html(cite)
+                             + f'<h3>Share of voice</h3><p class="muted">Share of all answers that name or cite each brand.</p>'
+                             f'<table><thead><tr><th>Brand</th><th>Named in answers</th><th>Cited as a source</th></tr></thead><tbody>{srows}</tbody></table>'
+                             + (f'<h3>Sources AI cited most</h3><p class="muted">The websites AI relied on most. Third-party sites here are where a listing, '
+                                'review or mention helps most.</p><table><thead><tr><th>Website</th><th>Cited in</th><th>Whose site</th></tr></thead>'
+                                f'<tbody>{trows}</tbody></table>' if top else "")
+                             + _rates_html(data.get("rates"))
+                             + (f'<h3>Score over time</h3>{_trend_svg(pts)}' if len(pts) >= 2 else "")))
+                if a_table:
+                    body.append(("All questions", a_table))
+                elif qs:
+                    body.append(("Questions tested", f"<ul>{qs}</ul>"))
         else:
             kpis.append(_kpi("AI visibility", "–", "No citation test yet"))
 
@@ -2763,7 +2823,7 @@ def render_report(proj, agency, contact, opts, data, prev, created_label):
             kpis.append(_kpi("Work completed", str(done_n), f"tasks done{' since ' + pdate if pdate else ''}, {open_n} open"))
         else:
             kpis.append(_kpi("Work completed", "–", "No work plan yet: refresh the client's Overview"))
-        body.append(("Work plan", _work_plan_html(ts, pdate)))
+        body.append(("Work plan", '<p class="muted">The tasks behind the priorities in this report, and where each one stands.</p>' + _work_plan_html(ts, pdate)))
 
     findings.sort(key=lambda f: 0 if f[0] == "high" else 1)
     limit = 12 if full else 6
@@ -2789,7 +2849,29 @@ def render_report(proj, agency, contact, opts, data, prev, created_label):
     notes_html = paras(opts.get("notes"))
     next_html = paras(opts.get("next_steps"))
     since = f'<p class="muted">Changes are compared with the previous report, from {_he(pdate)}.</p>' if pm else ""
-    details = "".join(f"<h2>{_he(t)}</h2>{h}" for t, h in body)
+    kpis.sort(key=lambda k: next((i for i, lab in enumerate(REPORT_KPI_ORDER) if f'class="k-l">{_he(lab)}<' in k), 99))
+    secs_by = dict(body)
+    parts_html, toc, pn = [], [], 0
+    for ptitle, pintro, titles in REPORT_PARTS:
+        got = [(t, secs_by.pop(t)) for t in titles if t in secs_by]
+        if not got:
+            continue
+        appendix = ptitle == "Appendix"
+        if not appendix:
+            pn += 1
+        label = "Appendix" if appendix else f"Part {pn}"
+        toc.append(f"<li><span>{label}</span> {_he(ptitle if not appendix else 'Full detail')}</li>")
+        parts_html.append(f'<section class="rpart"><div class="rp-n">{label}</div><div class="rp-t">{_he(ptitle if not appendix else "Full detail")}</div>'
+                          f'<p class="rp-i">{_he(pintro)}</p></section>' + "".join(f"<h2>{_he(t)}</h2>{h}" for t, h in got))
+    parts_html += [f"<h2>{_he(t)}</h2>{h}" for t, h in body if t in secs_by]
+    details = "".join(parts_html)
+    terms = ""
+    if full and details:
+        terms = ('<section class="rpart"><div class="rp-n">Reference</div><div class="rp-t">Terms used in this report</div></section><dl class="terms">'
+                 + "".join(f"<dt>{_he(a)}</dt><dd>{_he(b)}</dd>" for a, b in REPORT_TERMS) + "</dl>")
+        toc.append("<li><span>Reference</span> Terms used in this report</li>")
+    toc_html = f'<h3>In this report</h3><ol class="toc">{"".join(toc)}</ol>' if full and len(toc) > 1 else ""
+    hl_html = f'<p class="headline">{_he(headline)}</p>' if headline else ""
     html_doc = f"""<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex, nofollow"><title>{_he(opts['title'])}: {_he(proj['name'])}</title>
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -2799,11 +2881,14 @@ def render_report(proj, agency, contact, opts, data, prev, created_label):
 <div class="doc">
 {cover}
 <h2 style="margin-top:0">Summary</h2>
+{hl_html}
 {f'<div class="notes">{notes_html}</div>' if notes_html else ''}
 <h3>At a glance</h3>{since}<div class="kpis">{''.join(kpis)}</div>
 <h2>Top priorities</h2>{prio_html}
 {f'<h2>Next steps</h2><div class="box">{next_html}</div>' if next_html else ''}
+{toc_html}
 {details}
+{terms}
 <footer>How this report was made: crawler access and page readiness were checked when the report was created; the site scan,
 AI answer test, competitor comparison and monitoring are the most recent saved runs, on the dates shown. Checks are made from the agency's server
 using each crawler's user agent, so they show what crawlers receive today, not what AI tools have stored from earlier visits.
@@ -3979,11 +4064,17 @@ def extract_entities(key, model, question, answer):
     return out[:30]
 
 
-def _audit_html(j):
-    """Answer audit block for reports: headline numbers, who AI names instead, and the question-by-engine table."""
+def _join_and(xs):
+    xs = list(xs)
+    return xs[0] if len(xs) == 1 else ", ".join(xs[:-1]) + " and " + xs[-1]
+
+
+def _audit_html(j, parts=False):
+    """Answer audit block for reports: headline numbers, who AI names instead, and the question-by-engine table.
+    With parts=True returns (main html, question table html, info dict) so the table can go to the appendix."""
     ok = [r for r in (j.get("results") or []) if not r.get("error") and not r.get("no_answer") and r.get("brand")]
     if not ok or not any("entities" in r for r in ok):
-        return ""
+        return ("", "", {}) if parts else ""
     models = j.get("models") or []
     label = _eng_label
     brand = {"names": j.get("brands") or [], "domain": j.get("domain", "")}
@@ -4023,7 +4114,7 @@ def _audit_html(j):
     rows = "".join(f'<tr><td class="num">{i}</td><td>{_he(q)}</td>' + "".join(f'<td class="num">{cell(idx.get((q, m)))}</td>' for m in models) + "</tr>"
                    for i, q in enumerate(order, 1))
     head = "".join(f"<th>{_he(label(m))}</th>" for m in models)
-    return (f'<h3>Answer audit</h3><p class="muted">Named on {named_q} of {len(byq)} questions by at least one engine; in a top 3 on {top3_q}; '
+    out = (f'<h3>Answer audit</h3><p class="muted">Named on {named_q} of {len(byq)} questions by at least one engine; in a top 3 on {top3_q}; '
             f'{sum(1 for r in ok if r["brand"].get("mentioned"))} of {len(ok)} answers name the business. A number is where the engine placed the business '
             'in its answer; a dash means it answered and left the business out.</p>'
             f'<h3>Who AI names instead</h3><p class="muted">Number of questions where each firm is named on at least one engine.</p>'
@@ -4032,6 +4123,15 @@ def _audit_html(j):
             f'<h3>All questions</h3><div style="overflow-x:auto"><table><thead><tr><th>#</th><th>Question</th>{head}</tr></thead><tbody>{rows}</tbody></table></div>'
             + ('<p class="muted">n/a: the engine gave no answer to that question in this test, usually a temporary problem at the provider. '
                'Running the test again fills these in.</p>' if any(r.get("error") for r in j.get("results") or []) else ""))
+    if not parts:
+        return out
+    i = out.find("<h3>All questions</h3>")
+    table = ('<p class="muted">Every question tested, with where each engine placed the business. A number is its position in the answer; '
+             '"named" means mentioned without a clear position; a dash means the engine answered and left the business out.</p>'
+             + out[i + len("<h3>All questions</h3>"):])
+    info = {"named_q": named_q, "questions": len(byq), "top3_q": top3_q,
+            "rivals": [(e["name"], len(e["qs"])) for e in top if len(e["qs"]) > named_q][:3]}
+    return out[:i], table, info
 
 
 def _keys_match(a, b):
@@ -4089,7 +4189,7 @@ def _gaps_html(j):
         return ""
     body = "".join(f"<tr><td>{_he(q)}</td><td>{_he(', '.join(ns))}</td></tr>" for q, ns in rows[:25])
     more = f'<p class="muted">And {len(rows) - 25} more.</p>' if len(rows) > 25 else ""
-    return (f'<h3>Questions competitors win</h3><p class="muted">{len(rows)} questions where AI names other firms but not the business. '
+    return (f'<h3>Questions competitors win</h3><p class="muted">{plural_py(len(rows), "question")} where AI names other firms but not the business. '
             'Each is a candidate for a page that answers it directly.</p>'
             f'<table><thead><tr><th>Question</th><th>Named instead</th></tr></thead><tbody>{body}</tbody></table>{more}')
 
