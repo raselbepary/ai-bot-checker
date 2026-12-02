@@ -2237,6 +2237,14 @@ footer{margin-top:40px;padding-top:14px;border-top:1px solid var(--line);color:v
 .rp-t{font:800 28px/1.15 "Archivo","Instrument Sans",sans-serif;font-stretch:112%;margin:4px 0 6px;letter-spacing:-.01em}
 .rp-i{color:var(--muted);font-size:14px;max-width:62ch}
 .rpart + h2{margin-top:18px}
+.inshort{margin-top:14px;padding:12px 16px;border:1px solid var(--line);border-radius:12px;background:#fff}
+.inshort b{font-size:12px;letter-spacing:.06em;text-transform:uppercase;color:var(--muted)}
+.inshort ul{list-style:none;margin:6px 0 0;padding:0}
+.inshort li{padding:5px 0;font-size:13.5px;break-inside:avoid}
+table.rcard td{vertical-align:top;padding-top:9px;padding-bottom:9px}
+table.rcard .rc-a{font-weight:700;width:150px}
+table.rcard .rc-s{width:104px}
+@media (max-width:640px){table.rcard tr{display:grid;grid-template-columns:auto 1fr;gap:0 10px;border-bottom:1px solid var(--line)} table.rcard td{display:block;border:0} table.rcard .rc-a,table.rcard .rc-s{width:auto} table.rcard td:nth-child(3){grid-column:1/-1;padding-top:0}}
 ol.toc{list-style:none;padding:0;margin:8px 0;border-top:1px solid var(--line)}
 ol.toc li{padding:7px 0;border-bottom:1px solid var(--line);font-weight:600}
 ol.toc li span{display:inline-block;min-width:96px;color:var(--muted);font-weight:600;font-size:12.5px}
@@ -2546,6 +2554,7 @@ def render_report(proj, agency, contact, opts, data, prev, created_label):
     pdate = ((prev or {}).get("created_at") or "")[:10]
     pm = (prev or {}).get("metrics") or {}
     findings, kpis, body, metrics = [], [], [], {}
+    card = []  # (area, status, plain-language sentence, section title): the report card and each part's "In short" box
     headline = ""
     order = {"fail": 0, "warn": 1, "pass": 2}
 
@@ -2554,10 +2563,21 @@ def render_report(proj, agency, contact, opts, data, prev, created_label):
 
     if "access" in secs:
         access = data.get("access")
-        if access:
+        lives = [a.get("live") for a in (access or {}).get("agents") or [] if a.get("live")]
+        if access and access.get("browser_error") and not access.get("browser_status") and lives and all(x.get("error") for x in lives):
+            kpis.append(_kpi("AI crawler access", "–", "The website did not respond"))
+            card.append(("AI crawler access", "na", "Could not be checked: the website did not respond when this report was made.", "AI crawler access"))
+            find("high", "The website did not respond when this report was made",
+                 "Neither a normal browser nor the AI crawlers could load the homepage, so crawler access could not be checked.",
+                 "Check that the site is online, then create the report again.")
+        elif access:
             agents = access["agents"]
             ok_n = sum(1 for a in agents if a["verdict"] == "allowed")
             metrics["access"] = ok_n
+            blocked = [a["token"] for a in agents if a["verdict"] != "allowed"]
+            st_ = "good" if not blocked else "bad" if set(blocked) & MAJOR_BOTS else "work"
+            card.append(("AI crawler access", st_, "Every AI crawler checked can read the site." if not blocked else
+                         f"{ok_n} of {len(agents)} AI crawlers can read the site. Blocked: {', '.join(blocked)}.", "AI crawler access"))
             kpis.append(_kpi("AI crawler access", f"{ok_n} of {len(agents)}", "AI crawlers can read the site", _delta(ok_n, pm.get("access"), pdate)))
             for a in agents:
                 if a["verdict"] == "blocked_robots":
@@ -2574,6 +2594,7 @@ def render_report(proj, agency, contact, opts, data, prev, created_label):
                              'the page from the server, checked when this report was created.</p>' + f'<div class="agrid">{cells}</div>'))
         else:
             kpis.append(_kpi("AI crawler access", "–", "Could not be checked"))
+            card.append(("AI crawler access", "na", "Could not be checked this time.", "AI crawler access"))
 
     if "readiness" in secs:
         readies = [r for r in (data.get("readies") or []) if r]
@@ -2582,6 +2603,11 @@ def render_report(proj, agency, contact, opts, data, prev, created_label):
             metrics["readiness"] = avg
             sub = f"average of {plural_py(len(readies), 'page')}" if len(readies) > 1 else "page reviewed"
             kpis.append(_kpi("AI readiness", f"{avg}/100", sub, _delta(avg, pm.get("readiness"), pdate), dial=_dial(avg)))
+            weak = min(readies, key=lambda r: r["score"])
+            card.append(("Page content", "good" if avg >= 80 else "work" if avg >= 60 else "bad",
+                         f"Pages score {avg}/100 for how easy they are for AI to understand and quote"
+                         + (f"; the weakest is {urllib.parse.urlsplit(weak['final_url'] or weak['url']).path or '/'} ({weak['score']})." if len(readies) > 1 else "."),
+                         "AI readiness"))
             seen = set()
             for r in readies:
                 path = urllib.parse.urlsplit(r["final_url"] or r["url"]).path or "/"
@@ -2616,6 +2642,9 @@ def render_report(proj, agency, contact, opts, data, prev, created_label):
             sdate = (scan.get("started_at") or "")[:10]
             kpis.append(_kpi("Site scan", f"{e} with errors", f"{w} with warnings, of {plural_py(t, 'page')} ({sdate})",
                              _delta(e, pm.get("scan_errors"), pdate, higher_better=False)))
+            card.append(("Site health", "good" if not e else "work" if t and e / t <= 0.1 else "bad",
+                         f"{e} of {t} pages have errors and {w} have warnings when an AI crawler reads them." if e or w
+                         else f"No problems on the {plural_py(t, 'page')} checked.", "Site scan"))
             codes = {}
             for r in res:
                 for i in r.get("issues") or []:
@@ -2656,19 +2685,27 @@ def render_report(proj, agency, contact, opts, data, prev, created_label):
                 find("medium", f"Not yet listed on {h}", f"AI assistants cited {h} in {c} answers where this site was not cited.",
                      f"Get listed, reviewed or mentioned on {h}.")
             a_main, a_table, a_info = _audit_html(cite, parts=True)
-            if a_info:
-                rv_ = a_info["rivals"]
-                headline = (f'AI assistants named {proj["name"]} on {a_info["named_q"]} of {a_info["questions"]} buyer questions'
-                            + (f'; {_join_and([n for n, _c in rv_])} {"was" if len(rv_) == 1 else "were"} named more often.' if rv_
-                               else ", as often as or more often than any competitor."))
-            elif summ.get("questions"):
-                headline = f'AI assistants named {proj["name"]} on {summ["named_q"]} of {summ["questions"]} buyer questions.'
+            mine_n = sov[0][1] if sov else 0
+            more = [_strip_dom(lab) for lab, m_, _c in sorted(sov[1:], key=lambda x: -x[1]) if m_ > mine_n]
+            if n:
+                headline = f'AI assistants named {proj["name"]} in {mine_n} of {n} answers ({_pct(mine_n, n)})'
+                if len(sov) > 1:
+                    headline += (f'; {_join_and(more[:3])} {"was" if len(more) == 1 else "were"} named more often.' if more
+                                 else ", more often than any competitor tracked.")
+                elif a_info and a_info["rivals"]:
+                    rv_ = [x for x, _c in a_info["rivals"]]
+                    headline += f'; {_join_and(rv_)} {"was" if len(rv_) == 1 else "were"} named on more questions.'
+                else:
+                    headline += "."
+            if score is not None:
+                card.append(("AI answers", "good" if score >= 50 else "work" if score >= 20 else "bad",
+                             f"Visibility score {score}/100. " + headline.replace(f"AI assistants named {proj['name']}", "Named"), "Visibility in AI answers"))
             if full:
                 pts = [(c.get("started_at") or "", (c.get("summary") or cite_summary(c)).get("score")) for c in reversed(cites)]
                 pts = [(d, sc) for d, sc in pts if sc is not None]
                 qs = "".join(f"<li>{_he(q)}</li>" for q in cite.get("prompts") or [])
                 srows = "".join(f'<tr><td><strong>{_he(lab)}</strong></td><td class="num">{m} ({_pct(m, n)})</td><td class="num">{c} ({_pct(c, n)})</td></tr>' for lab, m, c in sov)
-                trows = "".join(f'<tr><td>{_he(h)}</td><td class="num">{c} of {n}</td><td>{_he(w)}</td></tr>' for h, c, w in top)
+                trows = "".join(f'<tr><td>{_he(h)}</td><td class="num">{c} of {n}</td><td>{_he({"Third party": "Other website", "You": "Your site"}.get(w, w))}</td></tr>' for h, c, w in top)
                 body.append(("Visibility in AI answers",
                              f'<p class="muted">{n} answers from {len(cite.get("models") or [])} AI models with live web search, tested on '
                              f'{_he((cite.get("started_at") or "")[:10])}. The AI visibility score gives up to 40 points when an answer names the business, '
@@ -2687,6 +2724,7 @@ def render_report(proj, agency, contact, opts, data, prev, created_label):
                     body.append(("Questions tested", f"<ul>{qs}</ul>"))
         else:
             kpis.append(_kpi("AI visibility", "–", "No citation test yet"))
+            card.append(("AI answers", "na", "No AI answer test has been run yet.", "Visibility in AI answers"))
 
     if "compare" in secs:
         cmpj = data.get("cmpj")
@@ -2704,6 +2742,9 @@ def render_report(proj, agency, contact, opts, data, prev, created_label):
             metrics["behind"] = len(behind)
             kpis.append(_kpi("Competitors", f"Behind on {len(behind)}", f"of {len(CMP_ROWS)} checks, against {plural_py(len(sites) - 1, 'competitor')}",
                              _delta(len(behind), pm.get("behind"), pdate, higher_better=False)))
+            card.append(("Against competitors", "good" if len(behind) <= 1 else "work" if len(behind) <= 4 else "bad",
+                         f"At least one competitor's website does better on {len(behind)} of {len(CMP_ROWS)} AI-related checks." if behind
+                         else "The website matches or beats the competitors on every check.", "Competitors"))
             for key, label, yours, better in behind[:4]:
                 find("medium", f"Competitors are ahead: {label}", f"This site: {yours}. " + "; ".join(f"{h}: {v}" for h, v in better) + ".", CMP_ACTIONS.get(key, ""))
             if full:
@@ -2743,6 +2784,11 @@ def render_report(proj, agency, contact, opts, data, prev, created_label):
             metrics["ai_visits"] = g4["ai_sessions"]
             kpis.append(_kpi("AI visits", f'{g4["ai_sessions"]:,}', f'from AI assistants, last {tr.get("days")} days',
                              _delta(g4["ai_sessions"], pm.get("ai_visits"), pdate)))
+            chg = g4.get("ai_change")
+            card.append(("Visits from AI", "good" if chg is None or chg >= 0 else "work",
+                         f'{g4["ai_sessions"]:,} website visits came from AI assistants in the last {tr.get("days")} days'
+                         + (f' ({_chg_txt(chg)} on the period before)' if chg is not None else "")
+                         + (f', leading to {g4["key_events"]} enquiries or other key actions.' if g4.get("key_events") else "."), "AI traffic"))
             if full:
                 rows = "".join(f'<tr><td>{_he(e["name"])}</td><td class="num">{e["sessions"]:,}</td><td class="num">{_he(_chg_txt(e["change"]) or ("new" if not e["prev"] else ""))}</td>'
                                f'<td class="num">{e["key_events"]}</td></tr>' for e in g4["engines"])
@@ -2756,6 +2802,7 @@ def render_report(proj, agency, contact, opts, data, prev, created_label):
                              + (f'<h3>Pages AI sends visitors to</h3><table><thead><tr><th>Page</th><th>Visits</th><th>Key events</th></tr></thead><tbody>{pages}</tbody></table>' if pages else "")))
         else:
             kpis.append(_kpi("AI visits", "–", "Google Analytics not connected"))
+            card.append(("Visits from AI", "na", "Google Analytics is not connected yet, so visits from AI assistants can't be measured.", "AI traffic"))
         if gs and full:
             qrows = "".join(f'<tr><td>{_he(q["key"])}</td><td class="num">{q["clicks"]}</td><td class="num">{q["impressions"]:,}</td><td class="num">{q["position"]}</td></tr>'
                             for q in (gs.get("questions") or [])[:10])
@@ -2775,6 +2822,9 @@ def render_report(proj, agency, contact, opts, data, prev, created_label):
             if sm.get("score") is not None:
                 metrics["reviews"] = sm["score"]
                 kpis.append(_kpi("Review score", f'{sm["score"]}/100', sub, _delta(sm["score"], pm.get("reviews"), pdate), dial=_dial(sm["score"], good=85, fair=70)))
+                card.append(("Reviews", "good" if sm["score"] >= 85 else "work" if sm["score"] >= 70 else "bad",
+                             ("Rated " + _join_and([f'{r_["rating"]} on {nm} ({r_.get("count") or 0} reviews)' for nm, r_ in (("Google", g), ("Trustpilot", tp)) if r_.get("rating")])
+                              + "." if g.get("rating") or tp.get("rating") else f'Review score {sm["score"]}/100.'), "Reviews"))
             if g.get("rating") is not None and g["rating"] < 4.2:
                 find("high", f'The Google rating is {g["rating"]} from {g.get("count") or 0} reviews',
                      "AI assistants favour well-rated businesses when they recommend local providers.",
@@ -2795,6 +2845,7 @@ def render_report(proj, agency, contact, opts, data, prev, created_label):
                              + webp))
         else:
             kpis.append(_kpi("Review score", "–", "Not checked yet"))
+            card.append(("Reviews", "na", "Reviews have not been checked yet.", "Reviews"))
 
     if "speed" in secs:
         sp = data.get("speed") or {}
@@ -2802,6 +2853,9 @@ def render_report(proj, agency, contact, opts, data, prev, created_label):
             metrics["speed"] = sp["score"]
             kpis.append(_kpi("Page speed", f'{sp["score"]}/100', "mobile, homepage, Google PageSpeed",
                              _delta(sp["score"], pm.get("speed"), pdate), dial=_dial(sp["score"], good=90, fair=50)))
+            lcp = (sp.get("metrics") or {}).get("Largest Contentful Paint")
+            card.append(("Page speed", "good" if sp["score"] >= 90 else "work" if sp["score"] >= 50 else "bad",
+                         f'The homepage scores {sp["score"]}/100 for speed on phones' + (f'; the main content takes {lcp} to appear.' if lcp else "."), "Page speed"))
             tips = "; ".join(o["title"] for o in (sp.get("opportunities") or [])[:3])
             if sp["score"] < 90:
                 find("high" if sp["score"] < 50 else "medium", f'Mobile page speed is {sp["score"]}/100',
@@ -2821,19 +2875,22 @@ def render_report(proj, agency, contact, opts, data, prev, created_label):
         open_n = sum(1 for t in ts if t["status"] in ("pending", "in_progress", "in_review"))
         if ts:
             kpis.append(_kpi("Work completed", str(done_n), f"tasks done{' since ' + pdate if pdate else ''}, {open_n} open"))
+            card.append(("Our work", "info", f"{plural_py(done_n, 'task')} completed{' since the last report' if pdate else ''}, "
+                         f"{open_n} in progress or planned.", "Work plan"))
         else:
             kpis.append(_kpi("Work completed", "–", "No work plan yet: refresh the client's Overview"))
         body.append(("Work plan", '<p class="muted">The tasks behind the priorities in this report, and where each one stands.</p>' + _work_plan_html(ts, pdate)))
 
     findings.sort(key=lambda f: 0 if f[0] == "high" else 1)
-    limit = 12 if full else 6
+    limit = 8 if full else 5
     high = sum(1 for f in findings if f[0] == "high")
     prio = "".join(f'<li><div class="ttl">{_tag("bad" if sev == "high" else "warn", "High" if sev == "high" else "Medium")} {_he(t)}</div>'
                    + (f'<div class="why">{_he(why)}</div>' if why else "")
                    + (f'<div class="do"><b>What to do:</b> {_he(act)}</div>' if act else "") + "</li>"
                    for sev, t, why, act in findings[:limit])
     prio_html = (f'<p class="muted">{plural_py(len(findings), "item")} found, {high} of them high priority'
-                 + (f"; the {limit} most important are listed here" if len(findings) > limit else "") + ".</p>"
+                 + (f"; the {limit} most important are listed here" + ("; the rest are in the work plan" if "tasks" in secs else "")
+                    if len(findings) > limit else "") + ".</p>"
                  f'<ol class="prio">{prio}</ol>') if findings else '<p>No significant issues found. Keep monitoring as the site and AI tools change.</p>'
 
     paras = lambda txt: "".join(f"<p>{_he(x)}</p>" for x in re.split(r"\n\s*\n", (txt or "").strip()) if x.strip())
@@ -2861,8 +2918,10 @@ def render_report(proj, agency, contact, opts, data, prev, created_label):
             pn += 1
         label = "Appendix" if appendix else f"Part {pn}"
         toc.append(f"<li><span>{label}</span> {_he(ptitle if not appendix else 'Full detail')}</li>")
+        short = "".join(f'<li>{_tag(*CARD_TAG[st])} <strong>{_he(area)}:</strong> {_he(txt)}</li>' for area, st, txt, sec in card if sec in titles)
         parts_html.append(f'<section class="rpart"><div class="rp-n">{label}</div><div class="rp-t">{_he(ptitle if not appendix else "Full detail")}</div>'
-                          f'<p class="rp-i">{_he(pintro)}</p></section>' + "".join(f"<h2>{_he(t)}</h2>{h}" for t, h in got))
+                          f'<p class="rp-i">{_he(pintro)}</p>' + (f'<div class="inshort"><b>In short</b><ul>{short}</ul></div>' if short else "")
+                          + '</section>' + "".join(f"<h2>{_he(t)}</h2>{h}" for t, h in got))
     parts_html += [f"<h2>{_he(t)}</h2>{h}" for t, h in body if t in secs_by]
     details = "".join(parts_html)
     terms = ""
@@ -2872,6 +2931,11 @@ def render_report(proj, agency, contact, opts, data, prev, created_label):
         toc.append("<li><span>Reference</span> Terms used in this report</li>")
     toc_html = f'<h3>In this report</h3><ol class="toc">{"".join(toc)}</ol>' if full and len(toc) > 1 else ""
     hl_html = f'<p class="headline">{_he(headline)}</p>' if headline else ""
+    corder = ["AI answers", "Visits from AI", "Reviews", "AI crawler access", "Page content", "Site health", "Page speed", "Against competitors", "Our work"]
+    card.sort(key=lambda c: corder.index(c[0]) if c[0] in corder else 99)
+    card_html = ('<h3>Report card</h3><p class="muted">How each area is doing, in plain words.</p><table class="rcard"><tbody>'
+                 + "".join(f'<tr><td class="rc-a">{_he(area)}</td><td class="rc-s">{_tag(*CARD_TAG[st])}</td><td>{_he(txt)}</td></tr>' for area, st, txt, _s in card)
+                 + "</tbody></table>") if card else ""
     html_doc = f"""<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex, nofollow"><title>{_he(opts['title'])}: {_he(proj['name'])}</title>
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -2883,7 +2947,8 @@ def render_report(proj, agency, contact, opts, data, prev, created_label):
 <h2 style="margin-top:0">Summary</h2>
 {hl_html}
 {f'<div class="notes">{notes_html}</div>' if notes_html else ''}
-<h3>At a glance</h3>{since}<div class="kpis">{''.join(kpis)}</div>
+{card_html}
+<h3>Key numbers</h3>{since}<div class="kpis">{''.join(kpis)}</div>
 <h2>Top priorities</h2>{prio_html}
 {f'<h2>Next steps</h2><div class="box">{next_html}</div>' if next_html else ''}
 {toc_html}
@@ -2894,7 +2959,7 @@ AI answer test, competitor comparison and monitoring are the most recent saved r
 using each crawler's user agent, so they show what crawlers receive today, not what AI tools have stored from earlier visits.
 AI answers vary from run to run.</footer>
 </div></body></html>"""
-    return html_doc, metrics
+    return _nice_dates(html_doc), metrics
 
 
 def _report_pages(raw, site):
@@ -4064,6 +4129,26 @@ def extract_entities(key, model, question, answer):
     return out[:30]
 
 
+MAJOR_BOTS = {"GPTBot", "OAI-SearchBot", "ChatGPT-User", "ClaudeBot", "Claude-SearchBot", "PerplexityBot", "Googlebot", "Bingbot"}
+CARD_TAG = {"good": ("ok", "Good"), "work": ("warn", "Needs work"), "bad": ("bad", "Problem"), "na": ("na", "Not checked"), "info": ("na", "Update")}
+_MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+_ISO_DATE = re.compile(r"(?<![\w/.-])(20\d\d)-(\d\d)-(\d\d)(?: (\d\d):(\d\d)(?::\d\d)?)?(?![\w/-])")
+
+
+def _nice_dates(html_doc):
+    """2026-11-28 -> 28 Nov 2026 in visible text only (not in links or attributes)."""
+    def conv(m):
+        y, mo, d, hh, mm = m.groups()
+        if not 1 <= int(mo) <= 12:
+            return m.group(0)
+        return f"{int(d)} {_MONTHS[int(mo) - 1]} {y}" + (f", {hh}:{mm}" if hh else "")
+    return re.sub(r">([^<]+)<", lambda m: ">" + _ISO_DATE.sub(conv, m.group(1)) + "<", html_doc)
+
+
+def _strip_dom(label):
+    return re.sub(r"\s*\([^)]*\)\s*$", "", label or "").strip() or label
+
+
 def _join_and(xs):
     xs = list(xs)
     return xs[0] if len(xs) == 1 else ", ".join(xs[:-1]) + " and " + xs[-1]
@@ -4114,11 +4199,10 @@ def _audit_html(j, parts=False):
     rows = "".join(f'<tr><td class="num">{i}</td><td>{_he(q)}</td>' + "".join(f'<td class="num">{cell(idx.get((q, m)))}</td>' for m in models) + "</tr>"
                    for i, q in enumerate(order, 1))
     head = "".join(f"<th>{_he(label(m))}</th>" for m in models)
-    out = (f'<h3>Answer audit</h3><p class="muted">Named on {named_q} of {len(byq)} questions by at least one engine; in a top 3 on {top3_q}; '
-            f'{sum(1 for r in ok if r["brand"].get("mentioned"))} of {len(ok)} answers name the business. A number is where the engine placed the business '
-            'in its answer; a dash means it answered and left the business out.</p>'
-            f'<h3>Who AI names instead</h3><p class="muted">Number of questions where each firm is named on at least one engine.</p>'
-            f'<table><thead><tr><th>Firm</th><th>Questions</th></tr></thead><tbody>{inst}</tbody></table>'
+    out = (f'<h3>Answer audit</h3><p>At least one AI engine named the business on <strong>{named_q} of {len(byq)} questions</strong>, '
+            f'and listed it in its top 3 on {top3_q}. Across all {len(ok)} answers, {sum(1 for r in ok if r["brand"].get("mentioned"))} name the business.</p>'
+            f'<h3>Who AI names instead</h3><p class="muted">Other businesses AI recommends for the same questions, and on how many questions each one is named.</p>'
+            f'<table><thead><tr><th>Business</th><th>Questions</th></tr></thead><tbody>{inst}</tbody></table>'
             f'<h3>Engine by engine</h3><table><thead><tr><th>Engine</th><th>Answers that name the business</th></tr></thead><tbody>{eng}</tbody></table>'
             f'<h3>All questions</h3><div style="overflow-x:auto"><table><thead><tr><th>#</th><th>Question</th>{head}</tr></thead><tbody>{rows}</tbody></table></div>'
             + ('<p class="muted">n/a: the engine gave no answer to that question in this test, usually a temporary problem at the provider. '
