@@ -42,7 +42,7 @@
         <a href="#/access" data-page="access"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg><span>AI access</span></a>
         <a href="#/logs" data-page="logs"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg><span>Crawler visits</span></a>
         <a href="#/llms" data-page="llms"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg><span>llms.txt</span></a>
-        <a href="#/compare" data-page="compare"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg><span>Competitors</span></a>
+        <a href="#/compare" data-page="compare"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg><span>Competitor sites</span></a>
       </nav>
     </details>
     <details class="navgroup" data-group="page">
@@ -1012,9 +1012,7 @@
               <div class="subhead">Engine by engine</div>
               <div class="note" style="margin:0 0 10px">Answers on each engine that name you.</div>
               <div class="barlist" id="citeByEngine"></div>
-              <div class="subhead">Your competitors</div>
-              <div class="note" style="margin:0 0 10px">Answers that name each firm.</div>
-              <div class="barlist" id="citePeers"></div>
+              <div class="barlist hidden" id="citePeers"></div>
               <div class="subhead hidden" id="citeStageHead">By funnel stage</div>
               <div class="note hidden" id="citeStageNote" style="margin:0 0 10px">Questions at each stage where at least one engine names you.</div>
               <div class="barlist" id="citeStages"></div>
@@ -1081,7 +1079,7 @@
       </header>
       <section class="panel">
         <h2>OpenRouter API key</h2>
-        <p class="hint">Used by the AI test, AI citations, question ideas, outreach drafts, AI readiness suggestions and monitoring. The full key is never sent back to the browser; you see a masked version.</p>
+        <p class="hint">Needed for the AI models (ChatGPT, Claude, Gemini and others through their APIs) and for the helper model behind client setup, positions, content, accuracy checks and review summaries. The full key is never sent back to the browser; you see a masked version.</p>
         <div id="keyStatus" class="keystatus"></div>
         <div class="row">
           <input id="key" type="password" placeholder="sk-or-..." autocomplete="off" aria-label="OpenRouter API key" style="flex:1;min-width:220px">
@@ -1092,7 +1090,7 @@
       </section>
       <section class="panel">
         <h2>Models</h2>
-        <p class="hint">OpenRouter model IDs, one per line. They appear as choices on the AI test, AI citations and AI readiness pages; monitoring uses the first three.</p>
+        <p class="hint">OpenRouter model IDs, one per line. They appear as choices on the AI test, AI citations and AI readiness pages, and as engines when you set up a client. Monitoring uses each client's own engines, or the first three here if a client has none.</p>
         <textarea id="models" rows="7"></textarea>
         <div class="row" style="margin-top:8px">
           <input id="modelSearch" type="text" list="modelList" placeholder="Search model IDs…" style="flex:1;min-width:200px" aria-label="Search model IDs">
@@ -1101,6 +1099,9 @@
           <button class="ghost" id="loadModels">Load model list</button>
           <button id="saveModels">Save models</button>
         </div>
+        <label class="fld" for="helperModel" style="margin-top:14px">Helper model</label>
+        <input id="helperModel" type="text" list="modelList" placeholder="The first model in your list">
+        <div class="note">Does the behind-the-scenes work: drafts client profiles, questions and competitors, finds positions in answers, rates wording, writes content and checks facts. Saved with the models.</div>
         <div class="note" id="modelNote"></div>
       </section>
       <section class="panel">
@@ -1141,8 +1142,6 @@
           <div>
             <label class="fld" for="dfsLoc">Google location</label><input id="dfsLoc" type="text" placeholder="United States">
             <div class="note">A country, or a DataForSEO location such as Dallas,Texas,United States.</div>
-            <label class="fld" for="helperModel" style="margin-top:12px">Helper model <span class="note" style="margin:0;font-weight:400">finds positions and rates wording</span></label>
-            <input id="helperModel" type="text" placeholder="The first model in your list">
           </div>
         </div>
         <div class="row" style="margin-top:12px"><button id="saveDfs">Save</button><button class="ghost" id="testDfs">Check connection</button><span class="note" style="margin:0" id="dfsNote"></span></div>
