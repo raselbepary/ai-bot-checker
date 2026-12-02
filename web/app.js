@@ -1649,8 +1649,8 @@ async function loadCmpHistory(){
 }
 
 /* ---------------------------------------------------------------- client reports */
-const REP_LABELS = [['access', 'AI crawler access'], ['readiness', 'AI readiness'], ['scan', 'Site scan'],
-  ['cite', 'Visibility in AI answers'], ['traffic', 'AI traffic'], ['reviews', 'Reviews'], ['speed', 'Page speed'],
+const REP_LABELS = [['cite', 'Visibility in AI answers'], ['traffic', 'AI traffic'], ['reviews', 'Reviews'],
+  ['access', 'AI crawler access'], ['readiness', 'AI readiness'], ['scan', 'Site scan'], ['speed', 'Page speed'],
   ['compare', 'Competitors'], ['tasks', 'Work plan'], ['monitor', 'Monitoring history']];
 const REP_OLD = ['access', 'readiness', 'scan', 'cite', 'compare', 'monitor'];
 let REP_SECS = REP_LABELS.map(x => x[0]);
