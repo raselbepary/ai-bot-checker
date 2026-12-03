@@ -1,0 +1,635 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="description" content="How to use Clay Visibility Studio: setup, the monthly client workflow, where everything is, and what each feature costs.">
+<title>Guide · Clay Visibility Studio</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@100..125,600..800&family=Instrument+Sans:wght@400..700&family=JetBrains+Mono:wght@500&display=swap">
+<style>
+/* Layout: one reading column with a sticky chapter bar; each chapter pairs plain steps with a small animated mock of the screen. */
+:root{
+  --bg:#f6f5f3; --paper:#ffffff; --ink:#1b1a19; --muted:#6f6a64; --line:#e6e2dc; --soft:#f0ede8;
+  --brand:#e85800; --brand-ink:#b84500; --brand-soft:#fdeee4;
+  --ok:#15803d; --ok-bg:#e8f6ee; --warn:#a16207; --warn-bg:#fdf5d8; --bad:#b91c1c; --bad-bg:#fdeceb;
+  --or:#5b4bd6; --or-bg:#eeebfc; --dfs:#0f7a8a; --dfs-bg:#e3f4f6;
+  --display:"Archivo","Instrument Sans",system-ui,sans-serif; --body:"Instrument Sans",system-ui,-apple-system,"Segoe UI",sans-serif;
+  --mono:"JetBrains Mono",ui-monospace,SFMono-Regular,Menlo,monospace;
+}
+@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){
+  --bg:#141312; --paper:#1d1c1a; --ink:#f1eee9; --muted:#a39d95; --line:#33302c; --soft:#262421;
+  --brand:#ff7a2e; --brand-ink:#ff9a5c; --brand-soft:#3a2416;
+  --ok:#4ade80; --ok-bg:#163222; --warn:#facc15; --warn-bg:#3a3214; --bad:#f87171; --bad-bg:#3b1a1a;
+  --or:#a99cff; --or-bg:#262046; --dfs:#5fd0df; --dfs-bg:#123236; color-scheme:dark}}
+:root[data-theme="dark"]{
+  --bg:#141312; --paper:#1d1c1a; --ink:#f1eee9; --muted:#a39d95; --line:#33302c; --soft:#262421;
+  --brand:#ff7a2e; --brand-ink:#ff9a5c; --brand-soft:#3a2416;
+  --ok:#4ade80; --ok-bg:#163222; --warn:#facc15; --warn-bg:#3a3214; --bad:#f87171; --bad-bg:#3b1a1a;
+  --or:#a99cff; --or-bg:#262046; --dfs:#5fd0df; --dfs-bg:#123236; color-scheme:dark}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth} body{background:var(--bg);color:var(--ink);font:16px/1.6 var(--body);-webkit-font-smoothing:antialiased;margin:0} img{max-width:100%}
+.wrap{max-width:1040px;margin:0 auto;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px))}
+h1,h2,h3{font-family:var(--display);text-wrap:balance;letter-spacing:-.01em;margin:0}
+h1{font-size:clamp(34px,6vw,58px);line-height:1.02;font-stretch:118%;font-weight:800;margin-top:12px}
+h2{font-size:clamp(26px,3.6vw,36px);line-height:1.1;font-stretch:112%;font-weight:800}
+h3{font-size:19px;line-height:1.25;font-stretch:105%;font-weight:700}
+p{margin:0}
+a{color:var(--brand-ink)}
+.eyebrow{font:600 12px/1 var(--body);letter-spacing:.1em;text-transform:uppercase;color:var(--brand-ink)}
+.muted{color:var(--muted)}
+code,.mono{font-family:var(--mono);font-size:.86em}
+:focus-visible{outline:2px solid var(--brand);outline-offset:2px;border-radius:4px}
+
+/* chapter bar */
+body::before{content:"";position:fixed;inset:0 0 auto;height:env(safe-area-inset-top,0px);z-index:10;background:var(--bg)}
+.bar{position:sticky;top:env(safe-area-inset-top,0px);z-index:9;background:color-mix(in srgb,var(--bg) 92%,transparent);backdrop-filter:blur(8px);border-bottom:1px solid var(--line)}
+.bar .wrap{display:flex;gap:6px;overflow-x:auto;padding-block:10px;scrollbar-width:none}
+.bar a{flex:none;text-decoration:none;color:var(--muted);font-weight:600;font-size:14px;padding:6px 12px;border-radius:999px}
+.bar a:hover,.bar a.on{color:var(--ink);background:var(--soft)}
+.bar a.toapp{margin-left:auto;color:var(--brand-ink);border:1px solid var(--line)}
+
+/* hero */
+.hero{padding-block:56px 40px;display:grid;grid-template-columns:1.05fr .95fr;gap:40px;align-items:center}
+.hero > *{min-width:0}
+.hero .lede{font-size:19px;margin-top:18px;max-width:34em;color:var(--muted)}
+.hero .lede b{color:var(--ink)}
+.legend{display:flex;flex-wrap:wrap;gap:8px;margin-top:22px}
+.cost{display:inline-flex;align-items:center;gap:6px;font:600 12.5px/1 var(--body);padding:6px 10px;border-radius:999px;white-space:nowrap}
+.cost::before{content:"";width:7px;height:7px;border-radius:50%;background:currentColor}
+.c-free{color:var(--ok);background:var(--ok-bg)} .c-or{color:var(--or);background:var(--or-bg)} .c-dfs{color:var(--dfs);background:var(--dfs-bg)}
+
+/* animated loop */
+.loop{background:var(--paper);border:1px solid var(--line);border-radius:22px;padding:22px}
+.loop ol{list-style:none;margin:0;padding:0;display:grid;gap:8px;position:relative}
+.loop li{display:grid;grid-template-columns:34px 1fr auto;gap:12px;align-items:center;padding:10px 12px;border-radius:12px;animation:lit 12s infinite;animation-delay:calc(var(--i) * 2s)}
+.loop .n{width:34px;height:34px;border-radius:10px;display:grid;place-items:center;font:800 14px/1 var(--display);background:var(--soft);color:var(--muted);animation:litn 12s infinite;animation-delay:calc(var(--i) * 2s)}
+.loop li b{display:block;font-size:15px}
+.loop li small{color:var(--muted);font-size:13px}
+@keyframes lit{0%,16%{background:var(--brand-soft)}20%,100%{background:transparent}}
+@keyframes litn{0%,16%{background:var(--brand);color:#fff}20%,100%{background:var(--soft);color:var(--muted)}}
+.loop .again{margin-top:12px;font-size:13px;color:var(--muted);display:flex;gap:8px;align-items:center}
+.loop .again svg{animation:spin 6s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+
+section.ch{padding-block:64px 8px;scroll-margin-top:60px}
+.chhead{display:grid;gap:10px;max-width:46em;margin-bottom:28px}
+.chhead p{color:var(--muted);font-size:17px}
+
+/* setup checklist */
+.setup{display:grid;grid-template-columns:repeat(auto-fit,minmax(290px,1fr));gap:14px}
+.key{background:var(--paper);border:1px solid var(--line);border-radius:16px;padding:18px;display:grid;gap:8px;align-content:start}
+.key header{display:flex;justify-content:space-between;gap:10px;align-items:start}
+.key .where{font-size:13px;color:var(--muted)}
+.key ul{margin:4px 0 0;padding-left:18px;font-size:14.5px}
+.key li{margin:3px 0}
+.tick{appearance:none;width:22px;height:22px;border:2px solid var(--line);border-radius:7px;flex:none;cursor:pointer;display:grid;place-items:center;margin:0}
+.tick:checked{background:var(--ok);border-color:var(--ok)}
+.tick:checked::after{content:"";width:6px;height:11px;border:solid #fff;border-width:0 2.5px 2.5px 0;transform:rotate(45deg) translate(-1px,-1px)}
+.key.done{opacity:.6}
+.progress{display:flex;align-items:center;gap:12px;margin:0 0 16px;font-size:14px;color:var(--muted)}
+.progress .track{flex:1;max-width:280px;height:8px;border-radius:99px;background:var(--soft);overflow:hidden}
+.progress .fill{height:100%;width:0;background:var(--ok);transition:width .4s}
+
+/* steps */
+.step{display:grid;grid-template-columns:1fr 1fr;gap:34px;align-items:center;padding-block:30px;border-top:1px solid var(--line)}
+.step > *{min-width:0}
+.step:nth-of-type(even) .shot{order:-1}
+.step .num{font:800 13px/1 var(--display);color:var(--brand-ink);letter-spacing:.06em}
+.step h3{font-size:24px;margin:8px 0 10px}
+.step p{color:var(--muted)}
+.step ul{margin:12px 0 0;padding-left:18px}
+.step li{margin:6px 0}
+.tip{margin-top:14px;padding:12px 14px;border-radius:12px;background:var(--brand-soft);font-size:14.5px}
+.tip b{color:var(--brand-ink)}
+.where-pill{display:inline-block;font:600 12.5px/1.2 var(--mono);background:var(--soft);border:1px solid var(--line);padding:3px 8px;border-radius:7px;color:var(--ink)}
+
+/* animated mock screens */
+.shot{background:var(--paper);border:1px solid var(--line);border-radius:18px;overflow:hidden;box-shadow:0 18px 40px -28px rgba(0,0,0,.35)}
+.shot .chrome{display:flex;gap:6px;align-items:center;padding:10px 14px;border-bottom:1px solid var(--line);background:var(--soft)}
+.shot .chrome i{width:9px;height:9px;border-radius:50%;background:var(--line)}
+.shot .chrome span{margin-left:8px;font:500 12px/1 var(--mono);color:var(--muted)}
+.shot .body{padding:18px;min-height:250px;position:relative}
+
+/* wizard mock */
+.wz-steps{display:flex;gap:6px;margin-bottom:16px}
+.wz-steps i{flex:1;height:5px;border-radius:9px;background:var(--soft);position:relative;overflow:hidden}
+.wz-steps i::after{content:"";position:absolute;inset:0;background:var(--brand);transform:scaleX(0);transform-origin:left;animation:wzfill 10s infinite;animation-delay:calc(var(--i) * 2s)}
+@keyframes wzfill{0%{transform:scaleX(0)}8%,92%{transform:scaleX(1)}100%{transform:scaleX(0)}}
+.wz-pane{position:absolute;left:18px;right:18px;top:44px;opacity:0;animation:wzpane 10s infinite;animation-delay:calc(var(--i) * 2s)}
+.wz-pane:first-of-type{opacity:1}
+@keyframes wzpane{0%{opacity:0;transform:translateY(6px)}4%,18%{opacity:1;transform:none}22%,100%{opacity:0}}
+.wz-pane h4{margin:0 0 10px;font:700 15px/1.2 var(--display)}
+.field{height:34px;border:1px solid var(--line);border-radius:9px;display:flex;align-items:center;padding:0 10px;font-size:13px;color:var(--muted);margin-bottom:8px}
+.chip{display:inline-block;padding:5px 10px;border-radius:999px;background:var(--soft);font-size:12.5px;margin:0 6px 6px 0;border:1px solid var(--line)}
+.chip.on{background:var(--brand-soft);border-color:var(--brand);color:var(--brand-ink)}
+.line{height:9px;border-radius:9px;background:var(--soft);margin:8px 0}
+
+/* citation grid mock */
+.grid-mock{display:grid;grid-template-columns:1.6fr repeat(5,1fr);gap:5px;font-size:11.5px}
+.grid-mock .h{color:var(--muted);font-weight:600;text-align:center;padding-bottom:4px}
+.grid-mock .q{color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding-right:4px}
+.grid-mock .c{height:24px;border-radius:6px;display:grid;place-items:center;font-weight:700;background:var(--soft);color:transparent;animation:cell 9s infinite both;animation-delay:calc(var(--d) * .12s)}
+.grid-mock .c.y{--fill:var(--ok-bg);--txt:var(--ok)} .grid-mock .c.n{--fill:var(--bad-bg);--txt:var(--bad)}
+@keyframes cell{0%,4%{background:var(--soft);color:transparent}10%,88%{background:var(--fill);color:var(--txt)}100%{background:var(--soft);color:transparent}}
+.score{display:flex;align-items:center;gap:12px;margin-top:16px;padding-top:14px;border-top:1px solid var(--line);font-size:13px;color:var(--muted)}
+.score b{font:800 26px/1 var(--display);color:var(--ink)}
+
+/* tasks mock */
+.task{display:grid;grid-template-columns:auto 1fr auto;gap:10px;align-items:center;padding:10px 12px;border:1px solid var(--line);border-radius:11px;margin-bottom:8px;font-size:13.5px;animation:taskdone 8s infinite;animation-delay:calc(var(--i) * 1.6s)}
+.task .bx{width:16px;height:16px;border-radius:5px;border:2px solid var(--line)}
+.tg{font-size:11px;font-weight:700;padding:2px 8px;border-radius:99px}
+.tg.h{background:var(--bad-bg);color:var(--bad)} .tg.m{background:var(--warn-bg);color:var(--warn)} .tg.g{background:var(--ok-bg);color:var(--ok)}
+@keyframes taskdone{0%,30%{opacity:1}40%,85%{opacity:.45;text-decoration:line-through}95%,100%{opacity:1;text-decoration:none}}
+
+/* report mock */
+.rep{display:grid;gap:7px}
+.rep .row{display:grid;grid-template-columns:110px 78px 1fr;gap:8px;align-items:center;font-size:12.5px;opacity:0;animation:rowin 9s infinite;animation-delay:calc(var(--i) * .5s)}
+.rep .row:first-child{opacity:1}
+@keyframes rowin{0%{opacity:0;transform:translateX(-6px)}6%,90%{opacity:1;transform:none}100%{opacity:0}}
+.rep .row b{font-size:12.5px}
+.headl{padding:10px 12px;border-left:4px solid var(--brand);background:var(--soft);border-radius:0 9px 9px 0;font:700 13.5px/1.35 var(--display);margin-bottom:10px}
+
+/* monitor mock */
+.cal{display:grid;grid-template-columns:repeat(7,1fr);gap:6px}
+.cal span{aspect-ratio:1;border-radius:8px;background:var(--soft);display:grid;place-items:center;font-size:11px;color:var(--muted)}
+.cal span.run{animation:pulse 3s infinite}
+@keyframes pulse{0%,100%{background:var(--soft);color:var(--muted)}40%,60%{background:var(--brand);color:#fff}}
+.mail{margin-top:14px;padding:10px 12px;border:1px solid var(--line);border-radius:11px;font-size:13px;display:grid;gap:4px;animation:mailin 6s infinite}
+@keyframes mailin{0%,45%{opacity:0;transform:translateY(8px)}55%,95%{opacity:1;transform:none}100%{opacity:0}}
+
+/* sidebar map */
+.map{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:14px}
+.grp{background:var(--paper);border:1px solid var(--line);border-radius:16px;padding:16px}
+.grp h3{font-size:13px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);font-family:var(--body);font-weight:700;margin-bottom:8px}
+.grp dl{margin:0;display:grid;gap:10px}
+.grp dt{font-weight:700;display:flex;justify-content:space-between;gap:8px;align-items:center}
+.grp dd{margin:2px 0 0;font-size:14px;color:var(--muted)}
+.grp .cost{font-size:11px;padding:4px 8px}
+
+/* cost table + calculator */
+.tbl{overflow-x:auto;background:var(--paper);border:1px solid var(--line);border-radius:16px}
+table{border-collapse:collapse;width:100%;font-size:14.5px;min-width:640px}
+th,td{text-align:left;padding:11px 14px;border-bottom:1px solid var(--line);vertical-align:top}
+th{font-size:12.5px;color:var(--muted);font-weight:600;background:var(--soft)}
+tr:last-child td{border-bottom:0}
+td.num{font-variant-numeric:tabular-nums;white-space:nowrap;font-weight:600}
+.calc{margin-top:22px;display:grid;grid-template-columns:1.1fr .9fr;gap:20px;background:var(--paper);border:1px solid var(--line);border-radius:20px;padding:22px}
+.calc > *{min-width:0}
+.calc label{display:grid;gap:6px;font-size:14px;font-weight:600;margin-bottom:14px}
+.calc label span.v{font:700 14px/1 var(--mono);color:var(--brand-ink)}
+.calc .lab{display:flex;justify-content:space-between}
+.calc input[type=range]{width:100%;accent-color:var(--brand)}
+.calc .seg{display:flex;gap:6px;flex-wrap:wrap}
+.calc .seg button{font:600 13px/1 var(--body);padding:8px 12px;border-radius:9px;border:1px solid var(--line);background:var(--bg);color:var(--ink);cursor:pointer}
+.calc .seg button[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.out{background:var(--soft);border-radius:16px;padding:20px;display:grid;gap:12px;align-content:start}
+.out .big{font:800 44px/1 var(--display);font-stretch:112%}
+.out .split{display:grid;gap:6px;font-size:14px}
+.out .split div{display:flex;justify-content:space-between;gap:8px}
+.out .split b{font-variant-numeric:tabular-nums}
+.bars{display:flex;height:10px;border-radius:99px;overflow:hidden;background:var(--line)}
+.bars i{display:block;height:100%;transition:width .3s}
+.out .note{font-size:12.5px;color:var(--muted)}
+
+.tips{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:14px}
+.tips div{background:var(--paper);border:1px solid var(--line);border-radius:16px;padding:16px;font-size:15px}
+.tips b{display:block;font-family:var(--display);font-size:16px;margin-bottom:4px}
+
+details.faq{background:var(--paper);border:1px solid var(--line);border-radius:14px;padding:14px 18px;margin-bottom:10px}
+details.faq summary{cursor:pointer;font-weight:700;list-style:none;display:flex;justify-content:space-between;gap:10px}
+details.faq summary::after{content:"+";font:700 20px/1 var(--display);color:var(--brand-ink)}
+details.faq[open] summary::after{content:"–"}
+details.faq p{margin-top:8px;color:var(--muted);font-size:15px}
+footer{padding-block:48px 64px;color:var(--muted);font-size:13.5px}
+
+@media (max-width:820px){
+  .hero,.step,.calc{grid-template-columns:1fr}
+  .step:nth-of-type(even) .shot{order:0}
+  .hero{padding-block:36px 24px}
+}
+@media (prefers-reduced-motion: reduce){
+  *,*::before,*::after{animation:none!important;transition:none!important}
+  .wz-pane{opacity:0} .wz-pane:first-of-type{opacity:1}
+  .wz-steps i:first-child::after{transform:none}
+  .rep .row{opacity:1} .grid-mock .c{background:var(--fill);color:var(--txt)} .mail{opacity:1}
+}
+</style>
+
+</head>
+<body>
+<nav class="bar" aria-label="Chapters"><div class="wrap">
+  <a href="#setup">1. Set up once</a><a href="#workflow">2. Client workflow</a><a href="#map">3. Where things are</a>
+  <a href="#costs">4. What it costs</a><a href="#save">5. Spend less</a><a href="#prospects">6. Win new clients</a><a href="#faq">7. When something looks off</a>
+  <a href="/" class="toapp">Open the app →</a>
+</div></nav>
+
+<main class="wrap">
+  <header class="hero">
+    <div>
+      <div class="eyebrow">__AGENCY__ · Guide</div>
+      <h1>How to run Clay Visibility Studio</h1>
+      <p class="lede">The tool checks whether AI assistants like ChatGPT, Gemini and Google's AI answers <b>recommend your clients</b>, finds out why not, and turns the fixes into a work plan and a client report. Most checks are free. A few call paid services, and every one of those is marked in this guide.</p>
+      <div class="legend" aria-label="Cost labels used in this guide">
+        <span class="cost c-free">Free</span><span class="cost c-or">OpenRouter (pay per use)</span><span class="cost c-dfs">DataForSEO (pay per use)</span>
+      </div>
+    </div>
+    <div class="loop" aria-label="The monthly cycle for each client">
+      <ol>
+        <li style="--i:0"><span class="n">1</span><span><b>Add the client</b><small>Wizard reads the site, suggests questions and competitors</small></span><span class="cost c-or">small</span></li>
+        <li style="--i:1"><span class="n">2</span><span><b>Test AI answers</b><small>Ask AI the questions buyers ask</small></span><span class="cost c-dfs">main cost</span></li>
+        <li style="--i:2"><span class="n">3</span><span><b>Read the Overview</b><small>Scores and ranked tasks</small></span><span class="cost c-free">free</span></li>
+        <li style="--i:3"><span class="n">4</span><span><b>Fix and publish</b><small>Site fixes, content briefs, WordPress drafts</small></span><span class="cost c-or">small</span></li>
+        <li style="--i:4"><span class="n">5</span><span><b>Report to the client</b><small>Branded link, PDF and client portal</small></span><span class="cost c-free">free</span></li>
+        <li style="--i:5"><span class="n">6</span><span><b>Monitor</b><small>Automatic weekly re-checks and alerts</small></span><span class="cost c-free">free by default</span></li>
+      </ol>
+      <div class="again"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/></svg>Repeat every month. Steps 2 to 5 are where results come from.</div>
+    </div>
+  </header>
+
+  <!-- 1 SETUP -->
+  <section class="ch" id="setup">
+    <div class="chhead">
+      <div class="eyebrow">Chapter 1</div>
+      <h2>Set up once</h2>
+      <p>Everything here lives in <span class="where-pill">Settings</span> at the bottom of the sidebar. Tick items off as you go; your progress is remembered in this browser.</p>
+    </div>
+    <div class="progress"><div class="track"><div class="fill" id="setupFill"></div></div><span id="setupTxt">0 of 7 done</span></div>
+    <div class="setup" id="setupList">
+      <article class="key"><header><h3>OpenRouter API key</h3><input type="checkbox" class="tick" id="s1" aria-label="OpenRouter key done"></header>
+        <span class="cost c-or" style="justify-self:start">Prepaid credit</span>
+        <p class="where">Settings → OpenRouter API key</p>
+        <ul><li>One key reaches GPT, Claude, Gemini, Perplexity and more.</li><li>Needed for AI answer tests with API models, content briefs, accuracy checks and prospect audits.</li><li>Add a small credit (for example $20) and set a monthly limit on openrouter.ai.</li></ul></article>
+      <article class="key"><header><h3>Models and helper model</h3><input type="checkbox" class="tick" id="s2" aria-label="Models done"></header>
+        <span class="cost c-or" style="justify-self:start">Affects cost</span>
+        <p class="where">Settings → Models</p>
+        <ul><li><b>Models</b>: the AI engines tested by default. Two or three is plenty.</li><li><b>Helper model</b>: the model that does the behind-the-scenes work, such as reading answers, writing briefs and drafting. A small, cheap model like GPT-4o mini is enough for this.</li></ul></article>
+      <article class="key"><header><h3>DataForSEO login</h3><input type="checkbox" class="tick" id="s3" aria-label="DataForSEO done"></header>
+        <span class="cost c-dfs" style="justify-self:start">Prepaid credit</span>
+        <p class="where">Settings → Real AI apps and Google (DataForSEO)</p>
+        <ul><li>Unlocks the real ChatGPT and Gemini apps, Google AI Overviews and Google AI Mode as engines.</li><li>Also powers review tracking (Google, Trustpilot) and web mentions.</li><li>Use <b>Check balances</b> on the Costs page to see what's left.</li></ul></article>
+      <article class="key"><header><h3>Google Analytics and Search Console</h3><input type="checkbox" class="tick" id="s4" aria-label="Google done"></header>
+        <span class="cost c-free" style="justify-self:start">Free</span>
+        <p class="where">Settings → Google Analytics and Search Console</p>
+        <ul><li>Connect once with the Google account that can see your clients' properties.</li><li>Then pick each client's property under <span class="where-pill">AI traffic</span>.</li><li>Without it, reports show "AI visits: not connected".</li></ul></article>
+      <article class="key"><header><h3>Google PageSpeed key</h3><input type="checkbox" class="tick" id="s5" aria-label="PageSpeed done"></header>
+        <span class="cost c-free" style="justify-self:start">Free</span>
+        <p class="where">Settings → Google PageSpeed</p>
+        <ul><li>Optional but recommended. Without a key Google often says "busy or rate-limited" and page speed stays empty.</li></ul></article>
+      <article class="key"><header><h3>Email for alerts</h3><input type="checkbox" class="tick" id="s6" aria-label="Email done"></header>
+        <span class="cost c-free" style="justify-self:start">Free</span>
+        <p class="where">Settings → Email</p>
+        <ul><li>Your mail server details (SMTP), so Monitoring can email you when something changes.</li></ul></article>
+      <article class="key"><header><h3>Agency branding and password</h3><input type="checkbox" class="tick" id="s7" aria-label="Branding done"></header>
+        <span class="cost c-free" style="justify-self:start">Free</span>
+        <p class="where">Settings → Branding · server settings</p>
+        <ul><li>Agency name, contact and logo appear on reports, the client portal and alert emails.</li><li>Change the app password if it was ever shared in a chat or email.</li></ul></article>
+    </div>
+  </section>
+
+  <!-- 2 WORKFLOW -->
+  <section class="ch" id="workflow">
+    <div class="chhead">
+      <div class="eyebrow">Chapter 2</div>
+      <h2>The workflow for each client</h2>
+      <p>Pick the client in the <b>Client</b> box in the sidebar first. Every page below it then works on that client.</p>
+    </div>
+
+    <article class="step">
+      <div>
+        <div class="num">STEP 1 · CLIENTS → NEW CLIENT</div>
+        <h3>Add the client with the wizard</h3>
+        <p>Paste the website and the tool does the groundwork in five screens.</p>
+        <ul>
+          <li><b>Analyze site</b>: it reads the homepage and key pages.</li>
+          <li><b>Brand profile</b>: check name, services, location. Fix anything wrong now, because every later check uses it.</li>
+          <li><b>Prompts</b>: suggested buyer questions. Keep 8 to 15 that a real customer would type.</li>
+          <li><b>Competitors</b>: direct and indirect. Keep the 3 to 5 that really compete.</li>
+          <li><b>Engines</b>: which AI to test. Each extra engine adds cost to every test.</li>
+        </ul>
+        <div class="tip"><b>Cost:</b> a few cents on OpenRouter for reading the site and suggesting questions.</div>
+      </div>
+      <div class="shot" aria-hidden="true"><div class="chrome"><i></i><i></i><i></i><span>New client</span></div>
+        <div class="body">
+          <div class="wz-steps"><i style="--i:0"></i><i style="--i:1"></i><i style="--i:2"></i><i style="--i:3"></i><i style="--i:4"></i></div>
+          <div class="wz-pane" style="--i:0"><h4>Add a client website</h4><div class="field">https://summitcomforthvac.com</div><div class="line" style="width:70%"></div><div class="line" style="width:45%"></div></div>
+          <div class="wz-pane" style="--i:1"><h4>Review the brand profile</h4><div class="field">Summit Comfort HVAC</div><div class="field">AC repair · Heat pumps · Furnaces</div><div class="field">Dallas, Texas</div></div>
+          <div class="wz-pane" style="--i:2"><h4>Review suggested prompts</h4><span class="chip on">Best AC repair in Dallas</span><span class="chip on">Who installs heat pumps?</span><span class="chip">HVAC jobs near me</span><span class="chip on">Emergency furnace repair</span><span class="chip on">AC unit cost Dallas</span></div>
+          <div class="wz-pane" style="--i:3"><h4>Review competitors</h4><span class="chip on">Polar Air Pros · direct</span><span class="chip on">Lone Star H&amp;C · direct</span><span class="chip">Home Depot · indirect</span></div>
+          <div class="wz-pane" style="--i:4"><h4>Select AI engines</h4><span class="chip on">ChatGPT (app)</span><span class="chip on">Google AI Overviews</span><span class="chip on">Perplexity Sonar</span><span class="chip">Gemini (app)</span><span class="chip">Google AI Mode</span></div>
+        </div></div>
+    </article>
+
+    <article class="step">
+      <div>
+        <div class="num">STEP 2 · AI ANSWERS → AI CITATIONS</div>
+        <h3>Test what AI says about the client</h3>
+        <p>The tool asks every engine every question and records who gets <b>named</b> and whose website gets <b>cited</b> as a source. This becomes the AI visibility score out of 100.</p>
+        <ul>
+          <li>Read <b>Who AI names instead</b> and <b>Questions competitors win</b>. These are your content targets.</li>
+          <li><b>Visibility rate</b> needs at least two tests. AI answers change between runs, so a rate is more reliable than a single result.</li>
+          <li>An <b>n/a</b> cell means that engine failed for that question. The tool retries 3 times; running the test again usually fills it in.</li>
+        </ul>
+        <div class="tip"><b>Cost:</b> this is the main spend. Roughly questions × engines × price per answer. 10 questions on 3 engines costs about $0.20 to $0.80. Use the calculator in chapter 4.</div>
+      </div>
+      <div class="shot" aria-hidden="true"><div class="chrome"><i></i><i></i><i></i><span>AI citations</span></div>
+        <div class="body">
+          <div class="grid-mock">
+            <span></span><span class="h">ChatGPT</span><span class="h">Gemini</span><span class="h">AI Ov.</span><span class="h">AI Mode</span><span class="h">Sonar</span>
+            <span class="q">Best AC repair in Dallas</span><span class="c y" style="--d:1">#2</span><span class="c y" style="--d:2">#1</span><span class="c y" style="--d:3">#3</span><span class="c n" style="--d:4">–</span><span class="c y" style="--d:5">#2</span>
+            <span class="q">Who installs heat pumps?</span><span class="c n" style="--d:6">–</span><span class="c y" style="--d:7">#4</span><span class="c n" style="--d:8">–</span><span class="c y" style="--d:9">#2</span><span class="c n" style="--d:10">–</span>
+            <span class="q">Emergency furnace repair</span><span class="c y" style="--d:11">#1</span><span class="c n" style="--d:12">–</span><span class="c y" style="--d:13">#2</span><span class="c y" style="--d:14">#1</span><span class="c y" style="--d:15">#3</span>
+            <span class="q">AC unit cost in Dallas</span><span class="c n" style="--d:16">–</span><span class="c n" style="--d:17">–</span><span class="c y" style="--d:18">#2</span><span class="c n" style="--d:19">–</span><span class="c n" style="--d:20">–</span>
+            <span class="q">Most trusted HVAC company</span><span class="c y" style="--d:21">#3</span><span class="c y" style="--d:22">#1</span><span class="c n" style="--d:23">–</span><span class="c y" style="--d:24">#2</span><span class="c y" style="--d:25">#1</span>
+          </div>
+          <div class="score"><b>53</b><span>AI visibility out of 100 · named in 15 of 25 answers</span></div>
+        </div></div>
+    </article>
+
+    <article class="step">
+      <div>
+        <div class="num">STEP 3 · OVERVIEW AND TASKS</div>
+        <h3>Read the Overview, then work the task list</h3>
+        <p><span class="where-pill">Overview</span> collects every score for the client. <b>Refresh</b> it and every check's findings become tasks in <span class="where-pill">Tasks</span>, ranked High, Medium and Low by impact.</p>
+        <ul>
+          <li>Start with High: blocked AI crawlers, pages AI can't read, missing structured data.</li>
+          <li>Move a task to <b>Done</b> when you finish it. Next time the checks run, fixed items are marked <b>Verified fixed</b> automatically.</li>
+        </ul>
+        <div class="tip"><b>Cost:</b> free. Overview uses the latest saved results and runs only free site checks.</div>
+      </div>
+      <div class="shot" aria-hidden="true"><div class="chrome"><i></i><i></i><i></i><span>Tasks</span></div>
+        <div class="body">
+          <div class="task" style="--i:0"><span class="bx"></span><span>Allow PerplexityBot on the server</span><span class="tg h">High</span></div>
+          <div class="task" style="--i:1"><span class="bx"></span><span>Add LocalBusiness structured data</span><span class="tg h">High</span></div>
+          <div class="task" style="--i:2"><span class="bx"></span><span>Expand heat pump page to 800+ words</span><span class="tg m">Medium</span></div>
+          <div class="task" style="--i:3"><span class="bx"></span><span>Reply to 2 negative Google reviews</span><span class="tg m">Medium</span></div>
+          <div class="task" style="--i:4"><span class="bx"></span><span>Compress homepage images</span><span class="tg g">Low</span></div>
+        </div></div>
+    </article>
+
+    <article class="step">
+      <div>
+        <div class="num">STEP 4 · CONTENT · SITE CHECKS · PAGE CHECKS</div>
+        <h3>Fix the site and publish answers</h3>
+        <ul>
+          <li><span class="where-pill">Content</span>: make a brief or a full draft for a question competitors win, add an FAQ schema, and <b>Send to WordPress as draft</b>. Nothing is published until you publish it in WordPress.</li>
+          <li><span class="where-pill">AI access</span>: see which AI crawlers are blocked, and build a corrected robots.txt.</li>
+          <li><span class="where-pill">AI readiness</span> and <span class="where-pill">Structured data</span>: check one page and get the exact fixes.</li>
+          <li><span class="where-pill">Site scan</span>: checks up to hundreds of pages from the sitemap the way GPTBot sees them.</li>
+        </ul>
+        <div class="tip"><b>Cost:</b> site and page checks are free. Briefs, drafts, page rewrites and llms.txt drafts use the helper model, usually under $0.05 each.</div>
+      </div>
+      <div class="shot" aria-hidden="true"><div class="chrome"><i></i><i></i><i></i><span>Content</span></div>
+        <div class="body">
+          <h4 style="margin:0 0 8px;font:700 15px/1.2 var(--display)">How much does AC repair cost in Dallas?</h4>
+          <div class="line" style="width:95%"></div><div class="line" style="width:88%"></div><div class="line" style="width:92%"></div><div class="line" style="width:60%"></div>
+          <div style="margin:14px 0 8px;font-size:12.5px;color:var(--muted)">FAQ schema · 5 questions</div>
+          <div class="line" style="width:80%"></div><div class="line" style="width:70%"></div>
+          <div class="mail" style="animation-duration:5s"><b style="font-size:13px">Sent to WordPress as draft</b><span class="muted" style="font-size:12px">summitcomforthvac.com · Drafts · not published</span></div>
+        </div></div>
+    </article>
+
+    <article class="step">
+      <div>
+        <div class="num">STEP 5 · AI TRAFFIC · REVIEWS · AI ACCURACY</div>
+        <h3>Check it turns into business</h3>
+        <ul>
+          <li><span class="where-pill">AI traffic</span>: visits from ChatGPT, Perplexity, Gemini and Copilot, from Google Analytics, plus Search Console searches. <span class="cost c-free">Free</span></li>
+          <li><span class="where-pill">Reviews</span>: Google and Trustpilot ratings, unanswered bad reviews, what customers praise and complain about. <span class="cost c-dfs">About 1–5¢ per refresh</span></li>
+          <li><span class="where-pill">AI accuracy</span>: catches wrong facts AI states about the client (old address, wrong prices). <span class="cost c-or">Cents per check</span></li>
+        </ul>
+      </div>
+      <div class="shot" aria-hidden="true"><div class="chrome"><i></i><i></i><i></i><span>AI traffic</span></div>
+        <div class="body">
+          <div style="font-size:12.5px;color:var(--muted)">Visits from AI assistants · last 28 days</div>
+          <div style="font:800 34px/1.1 var(--display);margin:4px 0 12px">312 <span style="font-size:14px;color:var(--ok)">+38%</span></div>
+          <svg viewBox="0 0 300 110" width="100%" height="120" role="img" aria-label="Rising AI visits">
+            <polyline fill="none" stroke="var(--line)" stroke-width="1" points="0,100 300,100"/>
+            <polyline id="tline" fill="none" stroke="var(--brand)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" points="0,92 30,88 60,90 90,78 120,80 150,66 180,60 210,52 240,40 270,34 300,22" pathLength="100" style="stroke-dasharray:100;animation:draw 6s infinite"/>
+          </svg>
+          <style>@keyframes draw{0%{stroke-dashoffset:100}45%,90%{stroke-dashoffset:0}100%{stroke-dashoffset:0;opacity:0}}</style>
+        </div></div>
+    </article>
+
+    <article class="step">
+      <div>
+        <div class="num">STEP 6 · REPORTS</div>
+        <h3>Send the report and share the portal</h3>
+        <p>In <span class="where-pill">Reports</span>, choose the sections, add a short note and next steps, then create the report. The client gets a link and a PDF.</p>
+        <ul>
+          <li>It opens with a one-line headline and a <b>report card</b>: Good, Needs work or Problem for each area, in plain words.</li>
+          <li><b>Full report</b> for monthly reviews; <b>Summary</b> for a quick update.</li>
+          <li><b>Client portal</b> (same page): give the client a login so they can open every report themselves.</li>
+        </ul>
+        <div class="tip"><b>Cost:</b> free. Reports reuse the latest saved results, so <b>run the AI answer test first</b> if you want fresh numbers in the report.</div>
+      </div>
+      <div class="shot" aria-hidden="true"><div class="chrome"><i></i><i></i><i></i><span>Report · Summit Comfort HVAC</span></div>
+        <div class="body">
+          <div class="headl">AI assistants named Summit Comfort HVAC in 23 of 39 answers (59%).</div>
+          <div class="rep">
+            <div class="row" style="--i:0"><b>AI answers</b><span class="tg g" style="justify-self:start">Good</span><span class="muted">Score 53/100</span></div>
+            <div class="row" style="--i:1"><b>Visits from AI</b><span class="tg g" style="justify-self:start">Good</span><span class="muted">312 visits, +38%</span></div>
+            <div class="row" style="--i:2"><b>Reviews</b><span class="tg m" style="justify-self:start">Needs work</span><span class="muted">4.6 on Google</span></div>
+            <div class="row" style="--i:3"><b>AI crawlers</b><span class="tg h" style="justify-self:start">Problem</span><span class="muted">2 of 12 blocked</span></div>
+            <div class="row" style="--i:4"><b>Page speed</b><span class="tg m" style="justify-self:start">Needs work</span><span class="muted">58/100 on phones</span></div>
+          </div>
+        </div></div>
+    </article>
+
+    <article class="step">
+      <div>
+        <div class="num">STEP 7 · MONITORING</div>
+        <h3>Let monitoring watch between reports</h3>
+        <p>Turn monitoring on per client under <span class="where-pill">Monitoring</span>. It re-runs the checks <b>weekly</b> (or daily) and emails you what changed.</p>
+        <ul>
+          <li>Out of the box it runs only free checks: crawler access, homepage readiness, site scan, Overview and AI traffic.</li>
+          <li><b>AI answer test</b> and <b>Reviews</b> inside monitoring are <b>off by default</b> because they cost money on every run. Turn them on only for clients who pay for it.</li>
+        </ul>
+        <div class="tip"><b>Watch out:</b> daily + AI answer test on 5 engines adds up quickly, to about 30 tests a month per client. Weekly is enough for most clients.</div>
+      </div>
+      <div class="shot" aria-hidden="true"><div class="chrome"><i></i><i></i><i></i><span>Monitoring · weekly</span></div>
+        <div class="body">
+          <div class="cal">
+            <span>1</span><span class="run">2</span><span>3</span><span>4</span><span>5</span><span>6</span><span>7</span>
+            <span>8</span><span class="run" style="animation-delay:.75s">9</span><span>10</span><span>11</span><span>12</span><span>13</span><span>14</span>
+            <span>15</span><span class="run" style="animation-delay:1.5s">16</span><span>17</span><span>18</span><span>19</span><span>20</span><span>21</span>
+          </div>
+          <div class="mail"><b style="font-size:13px">Summit Comfort HVAC: 1 problem, 2 improvements</b><span class="muted" style="font-size:12px">AI visibility 34 → 42 · Heat pump page now thin</span></div>
+        </div></div>
+    </article>
+  </section>
+
+  <!-- 3 MAP -->
+  <section class="ch" id="map">
+    <div class="chhead">
+      <div class="eyebrow">Chapter 3</div>
+      <h2>Where everything is</h2>
+      <p>The sidebar has two halves. <b>Agency</b> pages show all clients together. Everything under <b>Client</b> works on the client chosen in that box. Hover any menu item or any small <b>?</b> in the app for a one-line explanation.</p>
+    </div>
+    <div class="map">
+      <div class="grp"><h3>Agency</h3><dl>
+        <div><dt>Clients <span class="cost c-free">Free</span></dt><dd>Portfolio table: visibility, AI visits, reviews, open work. Add or delete clients here.</dd></div>
+        <div><dt>Prospects <span class="cost c-or">~10–40¢</span></dt><dd>One-step audit and a one-page PDF to win a new client.</dd></div>
+        <div><dt>Monitoring <span class="cost c-free">Free by default</span></dt><dd>Scheduled re-checks and email alerts for every client.</dd></div>
+        <div><dt>Costs <span class="cost c-free">Free</span></dt><dd>What OpenRouter and DataForSEO charged, by client, feature and day.</dd></div>
+      </dl></div>
+      <div class="grp"><h3>Client</h3><dl>
+        <div><dt>Overview <span class="cost c-free">Free</span></dt><dd>Scores, next tasks, visibility trend, page speed.</dd></div>
+        <div><dt>Tasks <span class="cost c-free">Free</span></dt><dd>Everything found, ranked by impact.</dd></div>
+        <div><dt>AI traffic <span class="cost c-free">Free</span></dt><dd>Google Analytics and Search Console.</dd></div>
+        <div><dt>Reviews <span class="cost c-dfs">Cents</span></dt><dd>Ratings, mentions, praise and complaints.</dd></div>
+        <div><dt>AI accuracy <span class="cost c-or">Cents</span></dt><dd>Wrong facts AI states about the client.</dd></div>
+        <div><dt>Content <span class="cost c-or">Cents</span></dt><dd>Briefs, drafts, FAQ schema, WordPress drafts.</dd></div>
+        <div><dt>Reports <span class="cost c-free">Free</span></dt><dd>Branded link, PDF and client portal.</dd></div>
+      </dl></div>
+      <div class="grp"><h3>Site checks</h3><dl>
+        <div><dt>Site scan <span class="cost c-free">Free</span></dt><dd>Many pages from the sitemap, as an AI crawler.</dd></div>
+        <div><dt>AI access <span class="cost c-free">Free</span></dt><dd>Which AI crawlers get in, plus a robots.txt builder.</dd></div>
+        <div><dt>Crawler visits <span class="cost c-free">Free</span></dt><dd>Upload a server log to see real AI crawler visits.</dd></div>
+        <div><dt>llms.txt <span class="cost c-free">Check free</span></dt><dd>Check one, or draft one (draft uses the helper model).</dd></div>
+        <div><dt>Competitor sites <span class="cost c-free">Free</span></dt><dd>Technical side-by-side with competitors' websites.</dd></div>
+      </dl></div>
+      <div class="grp"><h3>Page checks</h3><dl>
+        <div><dt>Bot view <span class="cost c-free">Free</span></dt><dd>The exact page each crawler receives.</dd></div>
+        <div><dt>JavaScript gap <span class="cost c-free">Free</span></dt><dd>Text and numbers AI crawlers miss.</dd></div>
+        <div><dt>AI readiness <span class="cost c-free">Free</span></dt><dd>How quotable one page is. AI rewrite suggestions cost cents.</dd></div>
+        <div><dt>Structured data <span class="cost c-free">Free</span></dt><dd>What schema AI can read and what is broken.</dd></div>
+      </dl></div>
+      <div class="grp"><h3>AI answers</h3><dl>
+        <div><dt>AI citations <span class="cost c-dfs">Main cost</span></dt><dd>The AI answer test. Uses OpenRouter and/or DataForSEO depending on engines.</dd></div>
+        <div><dt>AI test <span class="cost c-or">Cents</span></dt><dd>Ask one model what it understands from one page. Rarely needed.</dd></div>
+      </dl></div>
+    </div>
+  </section>
+
+  <!-- 4 COSTS -->
+  <section class="ch" id="costs">
+    <div class="chhead">
+      <div class="eyebrow">Chapter 4</div>
+      <h2>What it costs</h2>
+      <p>The tool itself has no fee. You pay the two data services directly, from prepaid credit, only for what you run. The <span class="where-pill">Costs</span> page shows the exact amount each call was charged.</p>
+    </div>
+    <div class="tbl"><table>
+      <thead><tr><th>What you run</th><th>Paid to</th><th>Approximate price</th><th>When it's charged</th></tr></thead>
+      <tbody>
+        <tr><td>AI answer with an API model (GPT, Claude, Sonar, Gemini API) and live web search</td><td><span class="cost c-or">OpenRouter</span></td><td class="num">$0.01–0.04 per answer</td><td>Each question × engine in a test. Price depends on the model; search is up to 3 lookups per answer.</td></tr>
+        <tr><td>ChatGPT app, Gemini app or Google AI Mode answer</td><td><span class="cost c-dfs">DataForSEO</span></td><td class="num">$0.004 per answer</td><td>Each question × engine in a test (live mode).</td></tr>
+        <tr><td>Google AI Overviews answer</td><td><span class="cost c-dfs">DataForSEO</span></td><td class="num">≈ $0.002 per answer</td><td>Each question in a test.</td></tr>
+        <tr><td>Reading each answer (position and sentiment)</td><td><span class="cost c-or">OpenRouter</span></td><td class="num">≈ $0.0005 per answer</td><td>Helper model, on every answer in a test.</td></tr>
+        <tr><td>Review refresh (40 Google + 40 Trustpilot reviews, web mentions)</td><td><span class="cost c-dfs">DataForSEO</span></td><td class="num">≈ $0.01–0.05</td><td>Each refresh on the Reviews page, or each monitoring run with reviews on.</td></tr>
+        <tr><td>Market view (LLM Mentions)</td><td><span class="cost c-dfs">DataForSEO</span></td><td class="num">$0.02 per request</td><td>Needs a <b>$100 minimum monthly top-up</b> on DataForSEO to unlock. The money stays in your balance.</td></tr>
+        <tr><td>Client setup wizard, briefs, drafts, rewrites, accuracy checks</td><td><span class="cost c-or">OpenRouter</span></td><td class="num">≈ $0.005–0.05 each</td><td>Each time you click. Cheaper with a small helper model.</td></tr>
+        <tr><td>Prospect audit</td><td><span class="cost c-or">Both</span></td><td class="num">≈ $0.10–0.40</td><td>Each audit (a small AI answer test plus free site checks).</td></tr>
+        <tr><td>Crawler access, scans, page checks, competitor sites, reports, portal, AI traffic, page speed</td><td><span class="cost c-free">Free</span></td><td class="num">$0</td><td>Run as often as you like.</td></tr>
+      </tbody></table></div>
+    <p class="muted" style="font-size:13px;margin-top:10px">Prices checked on 3 December 2026 from DataForSEO and OpenRouter pricing pages. Providers change prices; the Costs page shows exactly what you were charged.</p>
+
+    <div class="calc" aria-label="Monthly cost calculator">
+      <div>
+        <h3 style="margin-bottom:14px">Estimate your monthly bill</h3>
+        <label><span class="lab">Clients with AI answer tests <span class="v" id="vC">5</span></span><input type="range" id="iC" min="1" max="50" value="5"></label>
+        <label><span class="lab">Questions per client <span class="v" id="vQ">10</span></span><input type="range" id="iQ" min="3" max="40" value="10"></label>
+        <label><span class="lab">API model engines (OpenRouter) <span class="v" id="vO">1</span></span><input type="range" id="iO" min="0" max="5" value="1"></label>
+        <label><span class="lab">App and Google engines (DataForSEO) <span class="v" id="vD">2</span></span><input type="range" id="iD" min="0" max="4" value="2"></label>
+        <div style="font-size:14px;font-weight:600;margin-bottom:6px">How often the AI answer test runs</div>
+        <div class="seg" id="freq" role="group" aria-label="Test frequency">
+          <button type="button" data-v="1" aria-pressed="true">Monthly</button><button type="button" data-v="4.3" aria-pressed="false">Weekly</button><button type="button" data-v="30" aria-pressed="false">Daily</button>
+        </div>
+        <label style="display:flex;gap:10px;align-items:center;margin-top:16px;font-weight:600"><input type="checkbox" id="iR" class="tick"> Weekly review refresh for each client</label>
+      </div>
+      <div class="out" aria-live="polite">
+        <span class="muted" style="font-size:13px;font-weight:600">Estimated per month</span>
+        <div class="big" id="oT">$0</div>
+        <div class="bars"><i id="bO" style="background:var(--or)"></i><i id="bD" style="background:var(--dfs)"></i></div>
+        <div class="split">
+          <div><span><span class="cost c-or">OpenRouter</span></span><b id="oO">$0</b></div>
+          <div><span><span class="cost c-dfs">DataForSEO</span></span><b id="oD">$0</b></div>
+          <div><span class="muted">Per client</span><b id="oP">$0</b></div>
+          <div><span class="muted">Answers per month</span><b id="oA">0</b></div>
+        </div>
+        <p class="note">Uses $0.02 per API model answer (the middle of the range), $0.004 per app or Google answer, and $0.0005 per answer for the helper model. Real costs depend on the models you pick. Free checks are not included because they cost nothing.</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- 5 SAVE -->
+  <section class="ch" id="save">
+    <div class="chhead">
+      <div class="eyebrow">Chapter 5</div>
+      <h2>Spend less, get the same answers</h2>
+    </div>
+    <div class="tips">
+      <div><b>Fewer, better questions</b>8 to 15 real buyer questions beat 40 vague ones. Cost grows with every question.</div>
+      <div><b>Two or three engines</b>Pick the engines the client's customers use. ChatGPT app plus Google AI Overviews covers most people.</div>
+      <div><b>Cheap helper model</b>The helper model reads every answer. GPT-4o mini or similar costs a fraction of a flagship model and works well.</div>
+      <div><b>Weekly, not daily</b>AI answers don't change daily in a way clients care about. Weekly or monthly tests are enough.</div>
+      <div><b>Paid monitoring only where it's paid for</b>Keep the AI answer test and reviews switched off in monitoring for clients on small plans.</div>
+      <div><b>Set limits at the source</b>Set a monthly credit limit on OpenRouter, and keep DataForSEO on a modest prepaid balance. Check the Costs page every Monday.</div>
+    </div>
+  </section>
+
+  <!-- 6 PROSPECTS -->
+  <section class="ch" id="prospects">
+    <div class="chhead">
+      <div class="eyebrow">Chapter 6</div>
+      <h2>Win new clients with a prospect audit</h2>
+      <p>Open <span class="where-pill">Prospects</span>, enter the prospect's website, and get a one-page snapshot: how often AI recommends them, who it recommends instead, and the top fixes. Download the PDF for the sales call. If they sign, click <b>Make client</b> and everything carries over to a new client.</p>
+    </div>
+    <div class="tip" style="max-width:46em"><b>Cost:</b> about 10 to 40 cents per audit. Audits show under "Prospect audits" on the Costs page, not under a client, until they become a client.</div>
+  </section>
+
+  <!-- 7 FAQ -->
+  <section class="ch" id="faq">
+    <div class="chhead">
+      <div class="eyebrow">Chapter 7</div>
+      <h2>When something looks off</h2>
+    </div>
+    <details class="faq"><summary>A cell says n/a in the AI answer results</summary><p>That engine didn't answer that question in this test, usually a short problem at the provider. The tool already retries 3 times. Run the test again and it normally fills in. n/a cells are not counted against the client.</p></details>
+    <details class="faq"><summary>The ChatGPT app, Gemini app, AI Overviews or AI Mode engines are missing</summary><p>They need the DataForSEO login in Settings. Check it is saved, then use Check balances on the Costs page to confirm there is credit.</p></details>
+    <details class="faq"><summary>AI visits says "Google Analytics not connected"</summary><p>Connect Google in Settings, then open AI traffic for that client and pick its Analytics property and Search Console site.</p></details>
+    <details class="faq"><summary>The report says "The website did not respond"</summary><p>The site was down or blocked every request when the report was made, so crawler access could not be checked. Check the site loads, then create the report again.</p></details>
+    <details class="faq"><summary>Page speed is empty or "rate-limited"</summary><p>Add a free Google PageSpeed API key in Settings. Without one, Google often refuses requests.</p></details>
+    <details class="faq"><summary>The Costs page shows "Not linked to a client"</summary><p>Those calls weren't made for a specific client, for example a prospect audit, a check on a website that isn't a client yet, or a test in AI test. They are still counted in the total.</p></details>
+    <details class="faq"><summary>How do I delete a client?</summary><p>Open Clients, edit the client, and use <b>Delete client</b> at the bottom of the form.</p></details>
+  </section>
+
+  <footer>Clay Visibility Studio · __AGENCY__. Hover any <b>?</b> in the app for help on a single term. Pricing sources: <a href="https://dataforseo.com/pricing/ai-optimization/llm-scraper">DataForSEO LLM Scraper</a>, <a href="https://dataforseo.com/pricing/serp/google-ai-mode-serp-api">DataForSEO AI Mode</a>, <a href="https://dataforseo.com/pricing/business-data/google-reviews-api">DataForSEO Google Reviews</a>, <a href="https://dataforseo.com/help-center/llm-mentions-api-subscription-explained">DataForSEO LLM Mentions</a>, <a href="https://openrouter.ai/docs/guides/features/server-tools/web-search">OpenRouter web search</a>.</footer>
+</main>
+
+<script>
+(function(){
+  // setup checklist, remembered per viewer
+  const ticks=[...document.querySelectorAll('#setupList .tick')];
+  let saved={}; try{saved=JSON.parse(localStorage.getItem('cvs_setup')||'{}')}catch(e){}
+  const upd=()=>{const n=ticks.filter(t=>t.checked).length;document.getElementById('setupFill').style.width=(n/ticks.length*100)+'%';
+    document.getElementById('setupTxt').textContent=n+' of '+ticks.length+' done';
+    ticks.forEach(t=>t.closest('.key').classList.toggle('done',t.checked));
+    try{localStorage.setItem('cvs_setup',JSON.stringify(Object.fromEntries(ticks.map(t=>[t.id,t.checked]))))}catch(e){}};
+  ticks.forEach(t=>{t.checked=!!saved[t.id];t.addEventListener('change',upd)}); upd();
+
+  // cost calculator
+  const $=id=>document.getElementById(id); let freq=1;
+  const money=v=>v>=100?'$'+Math.round(v).toLocaleString():'$'+v.toFixed(2);
+  function calc(){
+    const C=+$('iC').value,Q=+$('iQ').value,O=+$('iO').value,D=+$('iD').value;
+    ['C','Q','O','D'].forEach(k=>$('v'+k).textContent=$('i'+k).value);
+    const ansO=C*Q*O*freq, ansD=C*Q*D*freq, all=ansO+ansD;
+    const or=ansO*0.02+all*0.0005, dfs=ansD*0.004+($('iR').checked?C*4.3*0.03:0), t=or+dfs;
+    $('oT').textContent=money(t); $('oO').textContent=money(or); $('oD').textContent=money(dfs);
+    $('oP').textContent=money(t/C); $('oA').textContent=Math.round(all).toLocaleString();
+    $('bO').style.width=(t?or/t*100:0)+'%'; $('bD').style.width=(t?dfs/t*100:0)+'%';
+  }
+  ['iC','iQ','iO','iD','iR'].forEach(id=>$(id).addEventListener('input',calc));
+  document.querySelectorAll('#freq button').forEach(b=>b.addEventListener('click',()=>{
+    freq=+b.dataset.v; document.querySelectorAll('#freq button').forEach(x=>x.setAttribute('aria-pressed',x===b)); calc();}));
+  calc();
+
+  // highlight current chapter in the bar
+  const links=[...document.querySelectorAll('.bar a')];
+  const io=new IntersectionObserver(es=>es.forEach(e=>{if(e.isIntersecting){links.forEach(a=>a.classList.toggle('on',a.getAttribute('href')==='#'+e.target.id))}}),{rootMargin:'-40% 0px -55% 0px'});
+  document.querySelectorAll('section.ch').forEach(s=>io.observe(s));
+})();
+</script>
+
+</body>
+</html>
