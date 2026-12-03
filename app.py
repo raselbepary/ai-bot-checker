@@ -7819,6 +7819,11 @@ class Handler(BaseHTTPRequestHandler):
             agency = _he((load_settings().get("agency_name") or "").strip() or "Client portal")
             page = read_web("portal_login.html").decode("utf-8").replace("__AGENCY__", agency)
             return self._send(200, page, "text/html; charset=utf-8", {"X-Robots-Tag": "noindex, nofollow"})
+        if path in ("/guide", "/guide/"):
+            # public how-to guide, safe to share: no client data, no keys
+            agency = _he((load_settings().get("agency_name") or "").strip() or "Clay Visibility Studio")
+            page = read_web("guide.html").decode("utf-8").replace("__AGENCY__", agency)
+            return self._send(200, page, "text/html; charset=utf-8", {"X-Robots-Tag": "noindex, nofollow", "Cache-Control": "no-cache"})
         if path == "/portal/logout":
             return self._redirect("/portal/login", f"{PORTAL_COOKIE}=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax")
         if path == "/logout":
