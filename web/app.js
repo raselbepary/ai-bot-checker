@@ -227,7 +227,7 @@ function renderBots(){
   const rb = data.robots;
   $('#robotsLine').innerHTML = rb.status === 200
     ? `robots.txt found at <a href="${esc(rb.url)}" target="_blank" rel="noopener">${esc(rb.url)}</a>.`
-    : `robots.txt returned ${esc(rb.status ?? rb.error)}; treated as ${rb.status === 401 || rb.status === 403 ? 'blocking all bots' : 'allowing all bots'}.`;
+    : rb.refused ? esc(rb.note) : `robots.txt returned ${esc(rb.status ?? rb.error)}; treated as allowing all bots.`;
   const base = data.results.find(r => r.id === 'browser');
   const rows = data.results.map(r => {
     const ci = counterInfo(r);
@@ -602,7 +602,8 @@ function renderAccess(){
   const notes = [];
   notes.push(d.robots.status === 200
     ? `robots.txt found at <a href="${esc(d.robots.url)}" target="_blank" rel="noopener">${esc(d.robots.url)}</a>.`
-    : `No robots.txt (${esc(d.robots.status ?? d.robots.error)}), so robots rules allow every crawler.`);
+    : d.robots.refused ? esc(d.robots.note) : `No robots.txt (${esc(d.robots.status ?? d.robots.error)}), so robots rules allow every crawler.`);
+  if (d.robots.status === 200 && d.robots.note) notes.push(esc(d.robots.note));
   if (d.browser_error || (d.browser_status || 0) >= 400)
     notes.push(`A normal browser request also failed (${esc(d.browser_error || 'HTTP ' + d.browser_status)}), so a block may not be specific to AI crawlers.`);
   if (d.page_robots) notes.push(`This page's robots instructions: ${esc(d.page_robots)}.`);
@@ -619,7 +620,8 @@ function renderAccess(){
         <option value="block" ${a.robots_allowed === false ? 'selected' : ''}>Block</option></select></td>
     </tr>`).join('')}</tbody>`;
   $$('.acc-choice').forEach(s => s.onchange = renderRobots);
-  $('#robotsCurrent').textContent = d.robots.status === 200 ? (d.robots.text || '(empty file)') : '(no robots.txt file)';
+  $('#robotsCurrent').textContent = d.robots.status === 200 ? (d.robots.text || '(empty file)')
+    : d.robots.refused ? '(the site refused to show its robots.txt to our checker; open it in your browser and copy your existing rules before replacing the file)' : '(no robots.txt file)';
   renderRobots();
 }
 
