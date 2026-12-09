@@ -183,7 +183,22 @@ _OPENER_INSECURE = urllib.request.build_opener(SafeRedirect(), urllib.request.HT
 
 
 # ---------------------------------------------------------------- fetching
+FIREFOX_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:133.0) Gecko/20100101 Firefox/133.0"
+
+
 def http_get(url, ua, timeout=TIMEOUT, accept="text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"):
+    """Fetch a URL. Some firewalls refuse anything that claims to be Chrome but is not a real Chrome (they check the
+    connection, not just the headers), so a refused browser request is asked again as Firefox before giving up."""
+    out = _http_get_once(url, ua, timeout, accept)
+    if ua == CHROME_UA and out["status"] in (403, 429, 503):
+        alt = _http_get_once(url, FIREFOX_UA, timeout, accept)
+        if alt["status"] and alt["status"] < 400:
+            alt["ua_fallback"] = "Firefox"
+            return alt
+    return out
+
+
+def _http_get_once(url, ua, timeout=TIMEOUT, accept="text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"):
     req = urllib.request.Request(url, headers={
         "User-Agent": ua,
         "Accept": accept,
