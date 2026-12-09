@@ -732,22 +732,89 @@ def analyze(url, bot, rp):
     return res
 
 
+def _robots_pattern_match(pattern, path):
+    """robots.txt path pattern with * (any characters) and a trailing $ (end of URL), matched from the start."""
+    end = pattern.endswith("$")
+    body = pattern[:-1] if end else pattern
+    rx = ".*".join(re.escape(part) for part in body.split("*"))
+    return re.match(rx + ("$" if end else ""), path) is not None
+
+
+class RobotsRules:
+    """robots.txt rules read the way Google and RFC 9309 read them: the group for the crawler's own name wins over *,
+    groups with the same name are merged, the longest matching rule wins, Allow wins a tie, and * and $ work.
+    (Python's urllib.robotparser uses the first matching rule and has no wildcards, which gives wrong answers.)"""
+
+    def __init__(self, text="", allow_all=False, disallow_all=False):
+        self.allow_all, self.disallow_all = allow_all, disallow_all
+        self.groups = {}
+        agents, in_agents = [], False
+        for raw in (text or "").splitlines():
+            line = raw.split("#", 1)[0].strip()
+            if ":" not in line:
+                continue
+            key, val = (x.strip() for x in line.split(":", 1))
+            key = key.lower()
+            if key in ("user-agent", "useragent"):
+                if not in_agents:
+                    agents = []
+                agents.append(val.lower())
+                self.groups.setdefault(val.lower(), [])
+                in_agents = True
+            elif key in ("allow", "disallow"):
+                in_agents = False
+                if agents and val:
+                    for a in agents:
+                        self.groups[a].append((key == "allow", val))
+
+    def can_fetch(self, token, url):
+        if self.disallow_all:
+            return False
+        if self.allow_all:
+            return True
+        rules = self.groups.get((token or "").lower())
+        if rules is None:
+            rules = self.groups.get("*")
+        if not rules:
+            return True
+        p = urllib.parse.urlsplit(url)
+        path = (p.path or "/") + (f"?{p.query}" if p.query else "")
+        best = None
+        for allow, pat in rules:
+            if _robots_pattern_match(pat, path):
+                n = len(pat)
+                if best is None or n > best[0] or (n == best[0] and allow):
+                    best = (n, allow)
+        return True if best is None else best[1]
+
+
+ROBOTS_RETRY_UAS = ["Mozilla/5.0 (compatible; ClayVisibilityStudio/1.0; robots.txt check)", "Mozilla/5.0"]
+
+
 def load_robots(url):
     parts = urllib.parse.urlsplit(url)
     robots_url = f"{parts.scheme}://{parts.netloc}/robots.txt"
     r = http_get(robots_url, CHROME_UA, accept="text/plain,*/*")
+    first = r["status"]
+    # Some firewalls refuse a browser-looking request for robots.txt; ask again the way crawlers do before concluding anything.
+    for ua in ROBOTS_RETRY_UAS:
+        if r["status"] == 200 or r["status"] in (404, 410):
+            break
+        r = http_get(robots_url, ua, accept="text/plain,*/*")
     info = {"url": robots_url, "status": r["status"], "error": r["error"], "text": ""}
-    rp = urllib.robotparser.RobotFileParser()
-    rp.set_url(robots_url)
+    if r["status"] == 200 and first != 200:
+        info["note"] = f"The site's firewall refused our first request for robots.txt (HTTP {first or 'error'}); a second request read it."
     if r["status"] == 200 and r["html"]:
-        rp.parse(r["html"].splitlines())
+        rp = RobotsRules(r["html"])
         info["text"] = r["html"][:20000]
     elif r["status"] in (401, 403):
-        rp.disallow_all = True
-        rp.modified()
+        # Google treats a robots.txt it may not read (401/403) as no robots.txt: crawling is allowed.
+        rp = RobotsRules(allow_all=True)
+        info["refused"] = True
+        info["note"] = (f"robots.txt refused our check (HTTP {r['status']}). Google treats that as no robots.txt, so robots rules "
+                        "don't block crawlers, but the site's firewall may be refusing some bots.")
     else:
-        rp.allow_all = True
-        rp.modified()
+        rp = RobotsRules(allow_all=True)
     return rp, info
 
 
