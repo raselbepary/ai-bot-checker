@@ -184,6 +184,25 @@ _OPENER_INSECURE = urllib.request.build_opener(SafeRedirect(), urllib.request.HT
 
 # ---------------------------------------------------------------- fetching
 FIREFOX_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:133.0) Gecko/20100101 Firefox/133.0"
+REFUSED = (401, 403, 429, 503)
+FIREWALL_ADVICE = "In Cloudflare, open AI Crawl Control and check that GPTBot, ClaudeBot, PerplexityBot and the Google crawlers are allowed; also check Security, Bots (Bot Fight Mode) and any WAF rules. Other hosts: ask them to allow verified AI crawlers."
+
+
+def _firewall_name(headers):
+    """Name the firewall or CDN in front of a site from its response headers, if it is a known one."""
+    h = {k.lower(): str(v).lower() for k, v in (headers or {}).items()}
+    server = h.get("server", "")
+    if "cloudflare" in server or "cf-ray" in h:
+        return "Cloudflare"
+    if "x-sucuri-id" in h or "sucuri" in server:
+        return "Sucuri"
+    if "akamai" in server or "x-akamai-transformed" in h:
+        return "Akamai"
+    if "imunify" in server or "x-imunify" in " ".join(h):
+        return "Imunify360"
+    if "x-iinfo" in h or "incapsula" in server:
+        return "Imperva"
+    return ""
 
 
 def http_get(url, ua, timeout=TIMEOUT, accept="text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"):
@@ -893,6 +912,10 @@ def check_access(url):
         return {"error": str(e)}, 400
     rp, robots = load_robots(url)
     browser = http_get(url, CHROME_UA)
+    # Our live tests only imitate each crawler from our own server. If the firewall refuses even a normal browser from
+    # here, it is blocking our server, and a refused imitation says nothing about the real, IP-verified crawler.
+    shielded = browser["status"] in REFUSED or _is_challenge(browser["html"])
+    firewall = _firewall_name(browser["headers"])
     page_robots = " ".join(x for x in [", ".join(META_ROBOTS_RE.findall(browser["html"] or "")),
                                        browser["headers"].get("x-robots-tag", "")] if x)
 
@@ -909,7 +932,7 @@ def check_access(url):
         if allowed is False:
             verdict = "blocked_robots"
         elif live and (live["error"] or live["challenge"] or (live["status"] or 0) >= 400):
-            verdict = "blocked_server"
+            verdict = "unverified" if shielded else "blocked_server"
         else:
             verdict = "allowed"
         return {"token": token, "company": company, "purpose": purpose, "robots_allowed": allowed,
@@ -918,7 +941,7 @@ def check_access(url):
     with ThreadPoolExecutor(max_workers=6) as ex:
         agents = list(ex.map(test, AI_AGENTS))
     return {"url": url, "robots": robots, "browser_status": browser["status"], "browser_error": browser["error"],
-            "page_robots": page_robots, "agents": agents, "checked_at": time.strftime("%Y-%m-%d %H:%M:%S")}, 200
+            "shielded": shielded, "firewall": firewall, "page_robots": page_robots, "agents": agents, "checked_at": time.strftime("%Y-%m-%d %H:%M:%S")}, 200
 
 
 # ---------------------------------------------------------------- llms.txt
@@ -1863,8 +1886,16 @@ def _readiness(url):
     except BlockedURL as e:
         return {"error": str(e)}, 400, ""
     r = http_get(url, BOT_BY_ID["gptbot"][3])
+    if r["status"] in REFUSED:
+        # a firewall that refuses our imitation of GPTBot (not the real, IP-verified one) may still serve the page to a browser
+        alt = http_get(url, CHROME_UA)
+        if alt["status"] and alt["status"] < 400:
+            r = alt
     if r["error"]:
         return {"error": f"Could not fetch the page: {r['error']}"}, 502, ""
+    if r["status"] in REFUSED and _firewall_name(r["headers"]):
+        return {"error": f"{_firewall_name(r['headers'])} blocks our test server (HTTP {r['status']}), so this page can't be reviewed from here. "
+                         "That doesn't mean AI crawlers are blocked; see the AI access page."}, 502, ""
     if (r["status"] or 0) >= 400:
         return {"error": f"The page answered HTTP {r['status']} to GPTBot, so there is nothing to review. Check the AI access page."}, 502, ""
     html = r["html"] or ""
@@ -2655,23 +2686,35 @@ def render_report(proj, agency, contact, opts, data, prev, created_label):
         elif access:
             agents = access["agents"]
             ok_n = sum(1 for a in agents if a["verdict"] == "allowed")
-            metrics["access"] = ok_n
-            blocked = [a["token"] for a in agents if a["verdict"] != "allowed"]
-            st_ = "good" if not blocked else "bad" if set(blocked) & MAJOR_BOTS else "work"
-            card.append(("AI crawler access", st_, "Every AI crawler checked can read the site." if not blocked else
-                         f"{ok_n} of {len(agents)} AI crawlers can read the site. Blocked: {', '.join(blocked)}.", "AI crawler access"))
-            kpis.append(_kpi("AI crawler access", f"{ok_n} of {len(agents)}", "AI crawlers can read the site", _delta(ok_n, pm.get("access"), pdate)))
+            blocked = [a["token"] for a in agents if a["verdict"] in ("blocked_robots", "blocked_server")]
+            unv = [a["token"] for a in agents if a["verdict"] == "unverified"]
+            fwn = access.get("firewall") or "The site's firewall"
+            if unv and not blocked:
+                card.append(("AI crawler access", "na", f"robots.txt allows every AI crawler, but {fwn} blocks our test server, so live access "
+                             "couldn't be confirmed. Check its AI crawler settings.", "AI crawler access"))
+                kpis.append(_kpi("AI crawler access", "Not confirmed", f"robots.txt allows all; {fwn} blocks our test server"))
+                find("medium", f"Confirm AI crawlers get past {fwn}",
+                     f"robots.txt allows every AI crawler, but {fwn} refused every test request from our server, even a normal browser, "
+                     "so we can't see what real AI crawlers receive. Real crawlers are recognised by their IP addresses and may get through.",
+                     FIREWALL_ADVICE)
+            else:
+                metrics["access"] = ok_n
+                st_ = "good" if not blocked else "bad" if set(blocked) & MAJOR_BOTS else "work"
+                card.append(("AI crawler access", st_, "Every AI crawler checked can read the site." if not blocked else
+                             f"{ok_n} of {len(agents)} AI crawlers can read the site. Blocked: {', '.join(blocked)}.", "AI crawler access"))
+                kpis.append(_kpi("AI crawler access", f"{ok_n} of {len(agents)}", "AI crawlers can read the site", _delta(ok_n, pm.get("access"), pdate)))
             for a in agents:
                 if a["verdict"] == "blocked_robots":
                     find("high", f"{a['token']} ({a['company']}) is blocked by robots.txt", f"Used for: {a['purpose']}.",
                          f"Allow {a['token']} in robots.txt. The AI access page can generate the rules.")
-                elif a["verdict"] != "allowed":
+                elif a["verdict"] == "blocked_server":
                     find("high", f"{a['token']} ({a['company']}) is blocked by the server", "It receives an error or a bot challenge page instead of the content.",
                          f"Ask the host or Cloudflare to allow {a['token']}, for example with a rule for verified AI crawlers.")
             if full:
-                cells = "".join(f'<div class="agent{" blocked" if a["verdict"] != "allowed" else ""}"><span><strong>{_he(a["token"])}</strong> '
+                cells = "".join(f'<div class="agent{" blocked" if a["verdict"] in ("blocked_robots", "blocked_server") else ""}"><span><strong>{_he(a["token"])}</strong> '
                                 f'<span class="muted">{_he(a["company"])}</span></span>'
-                                f'{_tag("ok", "Allowed") if a["verdict"] == "allowed" else _tag("bad", "Blocked")}</div>' for a in agents)
+                                f'{_tag("ok", "Allowed") if a["verdict"] == "allowed" else _tag("warn", "Not confirmed") if a["verdict"] == "unverified" else _tag("bad", "Blocked")}</div>'
+                                for a in agents)
                 body.append(("AI crawler access", '<p class="muted">Whether each AI crawler may read the site (robots.txt) and actually receives '
                              'the page from the server, checked when this report was created.</p>' + f'<div class="agrid">{cells}</div>'))
         else:
@@ -3393,7 +3436,7 @@ def diff_snapshots(prev, cur):
     pa, ca = prev.get("access") or {}, cur.get("access") or {}
     for tok, v in ca.items():
         pv = pa.get(tok)
-        if pv == "allowed" and v != "allowed":
+        if pv == "allowed" and v not in ("allowed", "unverified"):
             add("worse", f"{tok} is now blocked ({'by robots.txt' if v == 'blocked_robots' else 'by the server or firewall'}).")
         elif pv and pv != "allowed" and v == "allowed":
             add("better", f"{tok} can read the site again.")
@@ -4656,7 +4699,14 @@ def _task(key, source, title, why, action, category, priority, url=""):
 
 def _collect_findings(proj, access, readies, llms, scan, cite, psi):
     out = []
-    server_blocked = [a for a in (access or {}).get("agents") or [] if a["verdict"] not in ("allowed", "blocked_robots")]
+    server_blocked = [a for a in (access or {}).get("agents") or [] if a["verdict"] == "blocked_server"]
+    unverified = [a for a in (access or {}).get("agents") or [] if a["verdict"] == "unverified"]
+    if unverified:
+        fw = access.get("firewall") or "the site's firewall"
+        out.append(_task("access:firewall", "access", f"Confirm AI crawlers get past {fw}",
+                         f"robots.txt allows AI crawlers, but {fw} refuses every test request from our server, even a normal browser, so "
+                         "the tool can't see what real AI crawlers receive. Real crawlers are recognised by their IP addresses and may get through.",
+                         FIREWALL_ADVICE, "technical", "medium"))
     if access and len(server_blocked) >= 5 and len(server_blocked) >= 0.6 * len(access["agents"]):
         out.append(_task("access:all", "access", "AI crawlers can't reach the site",
                          f"{len(server_blocked)} AI crawlers got an error, a timeout or a bot challenge instead of the page. The site may be down, "
@@ -4670,7 +4720,7 @@ def _collect_findings(proj, access, readies, llms, scan, cite, psi):
                 out.append(_task(f"access:{a['token']}", "access", f"Allow {a['token']} in robots.txt",
                                  f"{a['token']} ({a['company']}) is blocked by robots.txt, so it can't read the site. Used for: {a['purpose']}.",
                                  "Update robots.txt; the AI access page can generate the rules.", "technical", "high"))
-            elif a["verdict"] != "allowed":
+            elif a["verdict"] == "blocked_server":
                 out.append(_task(f"access:{a['token']}", "access", f"Let {a['token']} through the firewall",
                                  f"{a['token']} ({a['company']}) gets an error or a bot challenge instead of the page.",
                                  f"Ask the host or Cloudflare to allow {a['token']}, for example with a rule for verified AI crawlers.", "technical", "high"))
@@ -4799,7 +4849,8 @@ def _dash_refresh(proj):
         snap = {"at": time.strftime("%Y-%m-%d %H:%M:%S")}
         if access:
             agents = access["agents"]
-            snap["access"] = {"ok": sum(1 for a in agents if a["verdict"] == "allowed"), "total": len(agents)}
+            snap["access"] = {"ok": sum(1 for a in agents if a["verdict"] in ("allowed", "unverified")), "total": len(agents),
+                              "unverified": sum(1 for a in agents if a["verdict"] == "unverified")}
         if readies:
             snap["readiness"] = {"score": round(sum(r["score"] for r in readies) / len(readies)), "pages": len(readies)}
         snap["llms"] = llms
@@ -6657,8 +6708,9 @@ def _prospect_run(x):
         checks = {}
         if acode == 200:
             agents = access["agents"]
-            blocked = [a["token"] for a in agents if a["verdict"] != "allowed"]
+            blocked = [a["token"] for a in agents if a["verdict"] in ("blocked_robots", "blocked_server")]
             checks["access"] = {"ok": len(agents) - len(blocked), "total": len(agents), "blocked": blocked[:10],
+                                "unverified": sum(1 for a in agents if a["verdict"] == "unverified"),
                                 "robots": [a["token"] for a in agents if a["verdict"] == "blocked_robots"][:10]}
         if rcode == 200:
             checks["readiness"] = {"score": rd_["score"], "fails": [c["label"] for c in rd_.get("checks") or [] if c["status"] == "fail"][:6]}
@@ -6775,7 +6827,7 @@ def _render_prospect(x):
     def chk(label, good, text):
         return f'<div class="chk"><span>{label}</span><span class="{"ok" if good else "no"}">{_he(text)}</span></div>'
     acc = ch.get("access")
-    checks = ((chk("AI crawlers allowed", not acc["blocked"], f'{acc["ok"]} of {acc["total"]}') if acc else chk("AI crawlers allowed", False, "Not reachable"))
+    checks = ((chk("AI crawlers allowed", not acc["blocked"], f'{acc["ok"]} of {acc["total"]}' + (" by robots.txt (not confirmed)" if acc.get("unverified") else "")) if acc else chk("AI crawlers allowed", False, "Not reachable"))
               + (chk("Homepage AI readiness", ch["readiness"]["score"] >= 75, f'{ch["readiness"]["score"]}/100') if ch.get("readiness") else "")
               + (chk("llms.txt guide for AI", ch["llms"], "Yes" if ch["llms"] else "Missing") if "llms" in ch else "")
               + (chk("Mobile page speed", ch["speed"] >= 50, f'{ch["speed"]}/100') if ch.get("speed") is not None else ""))
@@ -7437,6 +7489,8 @@ def scan_page(url, bot, rp):
         iss("error", "fetch", f"Could not fetch: {r['error']}")
     elif r["challenge"]:
         iss("error", "blocked", f"Got a bot challenge page instead of the content (HTTP {status})")
+    elif status in REFUSED and _firewall_name({"server": r.get("server", "")}):
+        iss("error", "firewall", f"HTTP {status}: {_firewall_name({'server': r.get('server', '')})} blocked our scanner")
     elif status >= 400:
         iss("error", "http", f"HTTP {status}")
     if r["robots_allowed"] is False:
@@ -7553,7 +7607,16 @@ def _run_scan(job):
                     for other in futs:
                         other.cancel()
                     break
-        job["status"] = "stopped" if job["stop"] else "finished"
+        res_ = job["results"]
+        if res_ and not job["stop"] and all(any(i.get("code") in ("firewall", "blocked") for i in x.get("issues") or []) for x in res_):
+            fw = next((i["msg"].split(": ", 1)[1].split(" blocked")[0] for x in res_ for i in x["issues"] if i.get("code") == "firewall"),
+                      "The site's firewall")
+            job["status"] = "failed"
+            job["error"] = (f"{fw} blocks our scanner on this site (HTTP 403 for every page, the sitemap included), so pages can't be checked "
+                            "from our server. This doesn't mean AI crawlers are blocked: real crawlers are recognised by their IP addresses. "
+                            "To scan it, allow our server in the firewall, or check its AI crawler settings.")
+        else:
+            job["status"] = "stopped" if job["stop"] else "finished"
     except Exception as e:
         job["status"] = "failed"
         job["error"] = f"{type(e).__name__}: {e}"
