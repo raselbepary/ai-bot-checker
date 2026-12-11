@@ -567,7 +567,7 @@ async function loadScanHistory(){
 
 /* ---------------------------------------------------------------- AI access */
 let ACCESS = null;
-const VERDICT = {allowed: ['ok', 'Allowed'], blocked_robots: ['bad', 'Blocked by robots.txt'], blocked_server: ['bad', 'Blocked by server']};
+const VERDICT = {allowed: ['ok', 'Allowed'], blocked_robots: ['bad', 'Blocked by robots.txt'], blocked_server: ['bad', 'Blocked by server'], unverified: ['warn', "Couldn't test"]};
 $('#accessBtn').onclick = runAccess;
 $('#accessUrl').addEventListener('keydown', e => { if (e.key === 'Enter') runAccess(); });
 $('#copyRobots').onclick = () => navigator.clipboard.writeText($('#robotsOut').textContent).then(() => {
@@ -598,13 +598,16 @@ function renderAccess(){
   const n = k => d.agents.filter(a => a.verdict === k).length;
   $('#accessSummary').innerHTML = `<span class="chip ${n('allowed') ? 'ok' : 'na'}">${n('allowed')} allowed</span>
     <span class="chip ${n('blocked_robots') ? 'bad' : 'ok'}">${n('blocked_robots')} blocked by robots.txt</span>
-    <span class="chip ${n('blocked_server') ? 'bad' : 'ok'}">${n('blocked_server')} blocked by the server</span>`;
+    <span class="chip ${n('blocked_server') ? 'bad' : 'ok'}">${n('blocked_server')} blocked by the server</span>${n('unverified') ? `
+    <span class="chip warn">${n('unverified')} couldn't be tested</span>` : ''}`;
   const notes = [];
   notes.push(d.robots.status === 200
     ? `robots.txt found at <a href="${esc(d.robots.url)}" target="_blank" rel="noopener">${esc(d.robots.url)}</a>.`
     : d.robots.refused ? esc(d.robots.note) : `No robots.txt (${esc(d.robots.status ?? d.robots.error)}), so robots rules allow every crawler.`);
   if (d.robots.status === 200 && d.robots.note) notes.push(esc(d.robots.note));
-  if (d.browser_error || (d.browser_status || 0) >= 400)
+  if (d.shielded)
+    notes.push(`<strong>${esc(d.firewall || "The site's firewall")} blocks our test server</strong>, even a normal browser request, so the live tests can't show what real AI crawlers receive. Real crawlers such as Googlebot and GPTBot are recognised by their IP addresses and may well get through. The robots.txt column is reliable; to confirm the rest, check the firewall's bot settings${d.firewall === 'Cloudflare' ? ' (Cloudflare: AI Crawl Control, and Security → Bots)' : ''}.`);
+  else if (d.browser_error || (d.browser_status || 0) >= 400)
     notes.push(`A normal browser request also failed (${esc(d.browser_error || 'HTTP ' + d.browser_status)}), so a block may not be specific to AI crawlers.`);
   if (d.page_robots) notes.push(`This page's robots instructions: ${esc(d.page_robots)}.`);
   $('#accessNotes').innerHTML = notes.join(' ');
@@ -2493,7 +2496,7 @@ async function renderDashboard(){
   const s = DASH.snapshot || {}, v = DASH.visibility;
   $('#dashScores').innerHTML =
     scoreCard('AI visibility', v ? v.score : null, v ? `Named on ${v.named_q || 0} of ${v.questions || 0} questions, ${esc(v.date)}` : 'No citation test yet. <a class="links" style="margin:0" href="#/cite">Run one</a>', 'content', 50, 20)
-    + scoreCard('GEO score', s.geo, s.geo !== undefined ? `Readiness ${s.readiness.score}, ${s.access.ok} of ${s.access.total} crawlers allowed, llms.txt ${s.llms ? 'yes' : 'no'}` : s.at ? "Couldn't check the site at the last refresh; it may be down or blocking the tool" : 'Refresh to calculate', 'technical')
+    + scoreCard('GEO score', s.geo, s.geo !== undefined ? `Readiness ${s.readiness.score}, ${s.access.ok} of ${s.access.total} crawlers allowed${s.access.unverified ? ' by robots.txt (firewall blocks our test)' : ''}, llms.txt ${s.llms ? 'yes' : 'no'}` : s.at ? "Couldn't check the site at the last refresh; it may be down or blocking the tool" : 'Refresh to calculate', 'technical')
     + scoreCard('Site health', s.health ? s.health.score : null, s.health ? `${s.health.errors} pages with errors, ${s.health.warnings} with warnings, of ${s.health.pages} (${esc(s.health.date)})` : 'No site scan yet. <a class="links" style="margin:0" href="#/scan">Run one</a>', null)
     + scoreCard('Page speed', s.speed && s.speed.score !== undefined ? s.speed.score : null, s.speed ? (s.speed.error ? esc(s.speed.error) : `Mobile${s.speed.metrics && s.speed.metrics['Largest contentful paint'] ? ', LCP ' + esc(s.speed.metrics['Largest contentful paint']) : ''}`) : 'Refresh to measure', 'speed', 90, 50)
     + scoreCard('Reviews', DASH.reviews ? DASH.reviews.score : null, DASH.reviews ? `Google ${DASH.reviews.google_rating ?? '–'}${DASH.reviews.google_count ? ' (' + DASH.reviews.google_count + ')' : ''}, Trustpilot ${DASH.reviews.tp_rating ?? '–'}` : 'Not checked yet. <a class="links" style="margin:0" href="#/reviews">Check reviews</a>', 'reviews', 85, 70)
