@@ -1128,6 +1128,19 @@
         <div class="row" style="margin-top:10px"><button class="ghost" id="mcpCreate">Create connector address</button><a class="links" style="margin:0" id="mcpOff">Turn off</a><span class="note" style="margin:0" id="mcpNote"></span></div>
       </section>
       <section class="panel">
+        <h2>Our server's IP address <span class="note" style="margin:0;font-weight:400">for client firewalls</span></h2>
+        <p class="hint">Some sites' firewalls (Cloudflare, Wordfence, Sucuri, hosting firewalls) block every automated visit from servers, so this tool can't scan them or test crawler access, and shows "Couldn't test". Ask the site owner to allow this address once; after that every check works on their site.</p>
+        <div class="row"><code id="srvIp" style="font-size:17px;font-weight:700;padding:6px 10px">Looking up…</code><button class="ghost" id="srvIpCopy" type="button">Copy</button><span class="note" style="margin:0" id="srvIpNote"></span></div>
+        <details style="margin-top:12px"><summary><strong>Steps for Cloudflare</strong></summary>
+          <ol class="hint" style="margin-top:8px">
+            <li><b>Pro or Business plan:</b> Security → WAF (called Security rules in the newer dashboard) → Custom rules → Create rule. Field <i>IP Source Address</i>, operator <i>equals</i>, value <code class="srvIpVal">our IP</code>. Action <i>Skip</i>, and tick All remaining custom rules, All rate limiting rules, All Super Bot Fight Mode rules and All managed rules. Save, and move the rule to the top of the list.</li>
+            <li><b>Free plan with Bot Fight Mode on:</b> a custom rule can't get past Bot Fight Mode. Use Security → WAF → Tools → IP Access Rules: enter <code class="srvIpVal">our IP</code>, action <i>Allow</i>, for this website. Cloudflare switches Bot Fight Mode off while any IP Access rule exists, so agree this with the owner first.</li>
+          </ol></details>
+        <details style="margin-top:6px"><summary><strong>Other firewalls</strong></summary>
+          <p class="hint" style="margin-top:8px">Wordfence: Firewall → All Firewall Options → Allowlisted IP addresses. Sucuri: firewall Settings → Access Control → allowlist an IP. Hosting firewalls (Imunify360, cPanel, LiteSpeed and similar): ask the host to allowlist the address.</p></details>
+        <p class="hint" style="margin-top:10px">This only lets this tool in. It doesn't change what real AI crawlers can do; for that, check the firewall's AI crawler settings (Cloudflare: AI Crawl Control).</p>
+      </section>
+      <section class="panel">
         <h2>Google PageSpeed <span class="note" style="margin:0;font-weight:400">optional</span></h2>
         <p class="hint">Page speed scores work without a key but Google rate-limits them. A free API key from Google Cloud (PageSpeed Insights API) makes them reliable.</p>
         <div class="row"><input id="psiKey" type="password" placeholder="PageSpeed API key" style="flex:1;min-width:240px" autocomplete="off"><button id="savePsi">Save key</button><span class="note" style="margin:0" id="psiNote"></span></div>
