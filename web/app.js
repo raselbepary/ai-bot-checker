@@ -88,6 +88,7 @@ function applySettings(s){
   renderMcp(s);
   renderGoogle(s);
   $('#psiKey').placeholder = s.psi_key_set ? 'Saved (enter a new key to replace it)' : 'PageSpeed API key';
+  loadServerIp();
   const df = s.dataforseo || {};
   [['#dfsLogin', df.login], ['#dfsLoc', df.location === 'United States' ? '' : df.location], ['#helperModel', s.helper_model]]
     .forEach(([sel, v]) => { if (document.activeElement !== $(sel)) $(sel).value = v || ''; });
@@ -606,7 +607,7 @@ function renderAccess(){
     : d.robots.refused ? esc(d.robots.note) : `No robots.txt (${esc(d.robots.status ?? d.robots.error)}), so robots rules allow every crawler.`);
   if (d.robots.status === 200 && d.robots.note) notes.push(esc(d.robots.note));
   if (d.shielded)
-    notes.push(`<strong>${esc(d.firewall || "The site's firewall")} blocks our test server</strong>, even a normal browser request, so the live tests can't show what real AI crawlers receive. Real crawlers such as Googlebot and GPTBot are recognised by their IP addresses and may well get through. The robots.txt column is reliable; to confirm the rest, check the firewall's bot settings${d.firewall === 'Cloudflare' ? ' (Cloudflare: AI Crawl Control, and Security → Bots)' : ''}.`);
+    notes.push(`<strong>${esc(d.firewall || "The site's firewall")} blocks our test server</strong>, even a normal browser request, so the live tests can't show what real AI crawlers receive. Real crawlers such as Googlebot and GPTBot are recognised by their IP addresses and may well get through. The robots.txt column is reliable; to confirm the rest, check the firewall's bot settings${d.firewall === 'Cloudflare' ? ' (Cloudflare: AI Crawl Control, and Security → Bots)' : ''}. To let this tool test the site, ask the owner to allow our server's IP address${d.server_ip ? ' <strong>' + esc(d.server_ip) + '</strong>' : ''} (Settings shows the steps).`);
   else if (d.browser_error || (d.browser_status || 0) >= 400)
     notes.push(`A normal browser request also failed (${esc(d.browser_error || 'HTTP ' + d.browser_status)}), so a block may not be specific to AI crawlers.`);
   if (d.page_robots) notes.push(`This page's robots instructions: ${esc(d.page_robots)}.`);
@@ -2583,6 +2584,18 @@ $('#tAdd').onclick = async () => {
   const r = await post('/api/tasks/add', {project_id: p.id, title: $('#tNewTitle').value, category: $('#tNewCat').value, priority: $('#tNewPrio').value});
   if (r.error){ $('#tNote').textContent = r.error; return; }
   $('#tNewTitle').value = ''; renderTasks();
+};
+let SERVER_IP = '';
+async function loadServerIp(){
+  if (SERVER_IP || !$('#srvIp')) return;
+  try{ SERVER_IP = (await api('/api/server-ip')).ip || ''; }catch(e){ SERVER_IP = ''; }
+  $('#srvIp').textContent = SERVER_IP || 'Unknown (set SERVER_PUBLIC_IP on the server)';
+  $$('.srvIpVal').forEach(x => x.textContent = SERVER_IP || 'our IP');
+}
+$('#srvIpCopy').onclick = async () => {
+  if (!SERVER_IP) return;
+  try{ await navigator.clipboard.writeText(SERVER_IP); $('#srvIpNote').textContent = 'Copied.'; }
+  catch(e){ const r = document.createRange(); r.selectNodeContents($('#srvIp')); const sel = getSelection(); sel.removeAllRanges(); sel.addRange(r); $('#srvIpNote').textContent = 'Selected: press Ctrl+C.'; }
 };
 $('#savePsi').onclick = async () => {
   const s = await post('/api/settings', {psi_key: $('#psiKey').value});
