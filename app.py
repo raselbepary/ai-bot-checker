@@ -188,6 +188,34 @@ REFUSED = (401, 403, 429, 503)
 FIREWALL_ADVICE = "In Cloudflare, open AI Crawl Control and check that GPTBot, ClaudeBot, PerplexityBot and the Google crawlers are allowed; also check Security, Bots (Bot Fight Mode) and any WAF rules. Other hosts: ask them to allow verified AI crawlers."
 
 
+_SERVER_IP = {"ip": "", "t": 0}
+
+
+def server_public_ip():
+    """This server's public IP address, for clients to allow in their firewall. SERVER_PUBLIC_IP overrides the lookup."""
+    env = os.environ.get("SERVER_PUBLIC_IP", "").strip()
+    if env:
+        return env
+    if _SERVER_IP["ip"] and time.time() - _SERVER_IP["t"] < 6 * 3600:
+        return _SERVER_IP["ip"]
+    for u in ("https://api.ipify.org", "https://ifconfig.me/ip", "https://icanhazip.com"):
+        try:
+            with urllib.request.urlopen(urllib.request.Request(u, headers={"User-Agent": "curl/8.5.0"}), timeout=5) as r:
+                ip = r.read(100).decode("ascii", "ignore").strip()
+            if re.fullmatch(r"[0-9a-fA-F:.]{3,45}", ip):
+                _SERVER_IP.update(ip=ip, t=time.time())
+                return ip
+        except Exception:
+            pass
+    return ""
+
+
+def firewall_advice():
+    ip = server_public_ip()
+    return FIREWALL_ADVICE + (f" To let this tool check the site, ask the owner to allow our server's IP address {ip} (Settings shows the steps)."
+                              if ip else " To let this tool check the site, ask the owner to allow our server's IP address (Settings shows it).")
+
+
 def _firewall_name(headers):
     """Name the firewall or CDN in front of a site from its response headers, if it is a known one."""
     h = {k.lower(): str(v).lower() for k, v in (headers or {}).items()}
@@ -941,7 +969,7 @@ def check_access(url):
     with ThreadPoolExecutor(max_workers=6) as ex:
         agents = list(ex.map(test, AI_AGENTS))
     return {"url": url, "robots": robots, "browser_status": browser["status"], "browser_error": browser["error"],
-            "shielded": shielded, "firewall": firewall, "page_robots": page_robots, "agents": agents, "checked_at": time.strftime("%Y-%m-%d %H:%M:%S")}, 200
+            "shielded": shielded, "firewall": firewall, "server_ip": server_public_ip() if shielded else "", "page_robots": page_robots, "agents": agents, "checked_at": time.strftime("%Y-%m-%d %H:%M:%S")}, 200
 
 
 # ---------------------------------------------------------------- llms.txt
@@ -1895,7 +1923,8 @@ def _readiness(url):
         return {"error": f"Could not fetch the page: {r['error']}"}, 502, ""
     if r["status"] in REFUSED and _firewall_name(r["headers"]):
         return {"error": f"{_firewall_name(r['headers'])} blocks our test server (HTTP {r['status']}), so this page can't be reviewed from here. "
-                         "That doesn't mean AI crawlers are blocked; see the AI access page."}, 502, ""
+                         "That doesn't mean AI crawlers are blocked; see the AI access page. To review it here, ask the owner to allow our server's IP "
+                         f"address{(' ' + server_public_ip()) if server_public_ip() else ''} (Settings shows the steps)."}, 502, ""
     if (r["status"] or 0) >= 400:
         return {"error": f"The page answered HTTP {r['status']} to GPTBot, so there is nothing to review. Check the AI access page."}, 502, ""
     html = r["html"] or ""
@@ -2696,7 +2725,7 @@ def render_report(proj, agency, contact, opts, data, prev, created_label):
                 find("medium", f"Confirm AI crawlers get past {fwn}",
                      f"robots.txt allows every AI crawler, but {fwn} refused every test request from our server, even a normal browser, "
                      "so we can't see what real AI crawlers receive. Real crawlers are recognised by their IP addresses and may get through.",
-                     FIREWALL_ADVICE)
+                     firewall_advice())
             else:
                 metrics["access"] = ok_n
                 st_ = "good" if not blocked else "bad" if set(blocked) & MAJOR_BOTS else "work"
@@ -4706,7 +4735,7 @@ def _collect_findings(proj, access, readies, llms, scan, cite, psi):
         out.append(_task("access:firewall", "access", f"Confirm AI crawlers get past {fw}",
                          f"robots.txt allows AI crawlers, but {fw} refuses every test request from our server, even a normal browser, so "
                          "the tool can't see what real AI crawlers receive. Real crawlers are recognised by their IP addresses and may get through.",
-                         FIREWALL_ADVICE, "technical", "medium"))
+                         firewall_advice(), "technical", "medium"))
     if access and len(server_blocked) >= 5 and len(server_blocked) >= 0.6 * len(access["agents"]):
         out.append(_task("access:all", "access", "AI crawlers can't reach the site",
                          f"{len(server_blocked)} AI crawlers got an error, a timeout or a bot challenge instead of the page. The site may be down, "
@@ -7614,7 +7643,8 @@ def _run_scan(job):
             job["status"] = "failed"
             job["error"] = (f"{fw} blocks our scanner on this site (HTTP 403 for every page, the sitemap included), so pages can't be checked "
                             "from our server. This doesn't mean AI crawlers are blocked: real crawlers are recognised by their IP addresses. "
-                            "To scan it, allow our server in the firewall, or check its AI crawler settings.")
+                            f"To scan it, ask the owner to allow our server's IP address{(' ' + server_public_ip()) if server_public_ip() else ''} "
+                            "(Settings shows the steps).")
         else:
             job["status"] = "stopped" if job["stop"] else "finished"
     except Exception as e:
@@ -7986,6 +8016,8 @@ class Handler(BaseHTTPRequestHandler):
             self._json(list_models())
         elif path == "/api/settings":
             self._json(settings_public())
+        elif path == "/api/server-ip":
+            self._json({"ip": server_public_ip()})
         elif path == "/api/scan/status":
             q = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
             job = load_scan((q.get("id") or [""])[0])
